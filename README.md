@@ -1,0 +1,437 @@
+# insurance_bot
+
+A Python terminal chatbot, in progress, that will answer English and German questions about
+German statutory health and long-term care insurance. It uses official public pages (and
+later PDFs) from three German insurers. **TK (Techniker Krankenkasse)** is the first insurer.
+The other two will be added through configuration.
+
+This is a learning and portfolio project. It is not affiliated with any insurer and gives
+no insurance advice.
+
+## Current scope
+
+| Stage | Status |
+|---|---|
+| Sitemap discovery from robots.txt, path prefix filter | done |
+| Bounded, polite HTML fetch with redirect scope checks | done (HTML only, 5-page sample) |
+| Offline extraction of title and structured text | done |
+| Heading-aware chunking with stable IDs and content hashes | done |
+| PostgreSQL index, German keyword search, insurer filter | done |
+| Multilingual vector search (pgvector + E5) | done |
+| Bilingual retrieval benchmark (5 EN/DE questions) + notebook | done |
+| Claude rewrite of English questions into German queries | done (benchmark method) |
+| PDFs, resumable crawl state, per-insurer status report | later |
+| Hybrid ranking, cited answers (LLM + Pydantic), `ask` command | later |
+| Other two insurers, Langfuse tracing, Airflow scheduling | later |
+
+## Architecture and data flow
+
+```
+robots.txt -> sitemaps --(tk_sitemap_spider)--> data/discovered.jsonl
+   --(tk_fetch_spider)--> data/raw/tk/*.html + data/records.jsonl
+   --(extract.cli)--> data/extracted/documents.jsonl
+   --(chunk.cli)--> data/chunks/passages.jsonl
+   --(index load)--> PostgreSQL passages (German tsvector)
+   --(index embed)--> PostgreSQL passage_embeddings (pgvector, E5)
+   --(index search / eval.retrieval)--> ranked passages, data/eval/*.json
+   --(notebooks/)--> comparison of benchmark runs
+```
+
+Each stage reads the previous stage's file, so you can re-run and inspect stages one at a
+time. Everything under `data/` is generated locally and never committed. Details are in
+`docs/`: [data model](docs/data-model.md), [design decisions](docs/design-decisions.md),
+[crawl scope and coverage](docs/crawl-scope.md), and the
+[retrieval benchmark](docs/retrieval-benchmark.md).
+
+## Prerequisites
+
+- Python 3.11 or newer (tested on 3.11 and 3.13 in CI, developed on 3.14)
+- macOS or Linux shell (Windows: use `.venv\Scripts\activate`)
+- Docker Desktop, or Docker Engine with Compose, for PostgreSQL
+- Internet access to `www.tk.de` (crawl) and `huggingface.co` (first `embed` downloads about 470 MB)
+- Optional: an Anthropic account for the benchmark's rewrite method
+
+## Environment variables
+
+Copy `.env.example` to `.env` and change the password. `.env` is ignored by Git. Variables
+already exported in your shell take precedence over `.env`.
+
+| Variable | Used by | Example |
+|---|---|---|
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Docker Compose | `insurance_bot`, your password, `insurance_bot` |
+| `POSTGRES_PORT` | Docker Compose (host port) | `5433` |
+| `DATABASE_URL` | Python commands | `postgresql://insurance_bot:<password>@localhost:5433/insurance_bot` |
+| `ANTHROPIC_API_KEY` | benchmark rewrite method (optional; or `ant auth login`) | unset |
+| `TEST_DATABASE_URL` | opt-in database tests | same as `DATABASE_URL` |
+| `RUN_MODEL_TESTS` | opt-in real-model tests | `1` |
+
+## Quick start from a fresh clone
+
+Run everything from the project root, the folder that contains `pyproject.toml`.
+
+```bash
+# 1. Install
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[test,embeddings]"
+python -m pytest                       # offline tests, no network
+
+# 2. Start PostgreSQL 17 + pgvector on localhost:5433
+cp .env.example .env                   # then edit POSTGRES_PASSWORD and DATABASE_URL
+docker compose up -d
+docker compose ps                      # wait for (healthy)
+
+# 3. Get a small TK sample locally (5 pages, robots.txt obeyed, 2 s between requests)
+scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py \
+  -a prefix=/techniker/pflegeversicherung -a limit=5 -O data/discovered.jsonl
+scrapy runspider src/insurance_bot/crawl/tk_fetch_spider.py \
+  -a urls_file=data/discovered.jsonl -a limit=5 -O data/records.jsonl
+
+# 4. Extract, chunk, index and embed
+python -m insurance_bot.extract.cli
+python -m insurance_bot.chunk.cli
+python -m insurance_bot.index load
+python -m insurance_bot.index embed    # first run downloads the E5 model
+
+# 5. Search (German keyword search, then multilingual vector search)
+python -m insurance_bot.index search "nahe Angehörige Pflegezeit" --insurer tk --limit 5
+python -m insurance_bot.index search "Who counts as a close relative for care leave?" --insurer tk --mode vector
+
+# 6. Benchmark (add --skip-rewrite if you have no Anthropic credentials)
+python -m insurance_bot.eval.retrieval benchmarks/tk_bilingual_retrieval.json --skip-rewrite
+```
+
+`-O` overwrites its output file. TK's sitemaps change over time, so a new crawl may find
+different pages than the sample used for the benchmark. If an expected benchmark passage
+is missing, the benchmark stops and names the case. The benchmark's five pages are listed
+by URL in `benchmarks/tk_bilingual_retrieval.json`.
+
+## Example query
+
+Where does the "close relatives" passage rank for a German and an English question, in
+keyword and vector search? (After step 4 of the quick start.)
+
+```bash
+python -m insurance_bot.index compare \
+  "Wer zählt bei der Pflegezeit als naher Angehöriger?" \
+  "Who counts as a close relative for care leave?" \
+  --insurer tk --heading "Wer sind nahe Angehörige?" --top 5
+```
+
+Expected output with the 5-page sample (38 passages):
+
+```
+Rank of "Wer sind nahe Angehörige?" in the top 5 (tk):
+
+Wer zählt bei der Pflegezeit als naher Angehöriger?
+  keyword  rank 1   top result: Wer sind nahe Angehörige?
+  vector   rank 1   top result: Wer sind nahe Angehörige?
+
+Who counts as a close relative for care leave?
+  keyword  miss     top result: (no results)
+  vector   miss     top result: Voraussetzungen für Pflege-Unterstützungsgeld
+```
+
+The German question finds the passage in both modes. The English question misses it,
+which is what the benchmark measures. Loading the model may also print a Hugging Face
+"unauthenticated requests" notice and a progress bar on stderr. Both are harmless.
+
+## Pipeline commands in detail
+
+### Preview TK sitemap discovery
+
+```bash
+scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py
+scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py -a limit=20
+scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py -a prefix=/techniker
+```
+
+It reads `https://www.tk.de/robots.txt`, follows the `Sitemap:` entries and any sitemap
+indexes, and prints up to `limit` unique page URLs (default 5). Only robots.txt and
+sitemap files are downloaded. The pages are not fetched and nothing is saved.
+
+`-a prefix=/techniker` keeps only pages whose path is `/techniker` or below it
+(`/techniker/...`). It does not match `/techniker-magazin`. Pages outside the prefix
+don't count toward the limit. All sitemaps are still read, whatever the prefix.
+
+Add `-L INFO` to see each request and the crawl statistics.
+
+### Download a small batch of discovered pages
+
+Two steps with the same prefix: discovery saves its URLs to a file, then the fetch
+command downloads them.
+
+```bash
+scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py -a prefix=/techniker -a limit=5 -O data/discovered.jsonl
+scrapy runspider src/insurance_bot/crawl/tk_fetch_spider.py -a urls_file=data/discovered.jsonl -a limit=5 -O data/records.jsonl
+```
+
+The fetch command downloads at most `limit` pages (default 5) and obeys robots.txt. It only
+requests TK hosts and checks every redirect before following it. Each HTML page is saved
+under `data/raw/tk/`, with one line in `data/records.jsonl` for each saved file. At the end
+it prints a report:
+
+- **Saved**: the HTML file and its metadata record were written.
+- **Skipped**: we chose not to fetch or save it. Reasons are `robots_txt`, `out_of_scope`,
+  `out_of_scope_redirect` and `not_html` (for example a PDF; PDFs come later).
+- **Failed**: we tried and it went wrong, for example `http_404` or `TimeoutError`.
+
+Check that every record points at a real file:
+
+```bash
+python -c "import json, pathlib; [print(r['raw_path'], pathlib.Path(r['raw_path']).is_file()) for r in map(json.loads, open('data/records.jsonl'))]"
+```
+
+### Extract text from saved pages (offline)
+
+```bash
+python -m insurance_bot.extract.cli
+```
+
+This reads `data/records.jsonl` and opens each record's `raw_path`. It finds the main article
+(for TK: `<main id="tkde-maincontent">`) and writes one line per page to
+`data/extracted/documents.jsonl` with `insurer_id`, `source_url`, `final_url`, `raw_path`,
+`title` and `text`. It uses no network.
+
+In `text`, headings become `#`/`##`/`###` lines and list items become `-` or `1.` lines.
+Navigation, header, footer, breadcrumbs, scripts, forms, feedback boxes and cookie banners
+are removed. Per-insurer content and removal rules live in `src/insurance_bot/insurers.py`.
+
+At the end it prints separate counts: extracted, missing files (the `raw_path` doesn't
+exist), empty text (nothing left after cleaning) and invalid records (lines it couldn't
+read). One bad record doesn't stop the batch.
+
+Options: `--records PATH`, `--out PATH`, `--base-dir DIR`. After `pip install -e .` the same
+command is also available as `insurance-bot-extract`.
+
+### Split documents into passages (offline)
+
+```bash
+python -m insurance_bot.chunk.cli
+```
+
+This reads `data/extracted/documents.jsonl` and writes `data/chunks/passages.jsonl`, one
+passage per line. Each section under a `#` heading becomes a passage that starts with that
+heading, in page order. A list stays with the sentence right before it. A section longer than
+`--max-chars` (default 1200) is split at paragraph boundaries, then at sentences if needed,
+and every part repeats the heading.
+
+Each passage has `chunk_id`, `insurer_id`, `source_url`, `final_url`, `title`, `heading`,
+`heading_path` (all headings above it), `chunk_index`, `text` and `content_hash`.
+`chunk_id` looks like `tk-<12 characters from the URL hash>-<position>`, so running the
+command again on the same input gives the same IDs and the same file.
+
+Options: `--documents PATH`, `--out PATH`, `--max-chars N`. After `pip install -e .` the same
+command is also available as `insurance-bot-chunk`.
+
+### PostgreSQL setup
+
+```bash
+cp .env.example .env        # then change POSTGRES_PASSWORD and the password in DATABASE_URL
+docker compose up -d        # starts PostgreSQL 17 with pgvector on localhost:5433
+docker compose ps           # wait until STATUS shows (healthy)
+```
+
+All settings come from `.env`, which Git ignores. Docker Compose reads the `POSTGRES_*` values.
+The Python commands read `DATABASE_URL`, and a value already exported in your shell wins
+over `.env`. The data lives in the `postgres-data` Docker volume. `docker compose down` stops
+the database and keeps the data. `docker compose down -v` deletes it.
+
+#### Upgrading an existing database to pgvector
+
+If you started the database before vector search was added (image `postgres:17`), switch
+images without losing data:
+
+```bash
+docker compose pull          # downloads pgvector/pgvector:pg17
+docker compose up -d         # recreates the container, reuses the postgres-data volume
+docker compose ps            # wait for (healthy)
+python -m insurance_bot.index search "Pflegezeit" --insurer tk --limit 1   # your rows are still there
+```
+
+Both images run PostgreSQL 17, so the data files are compatible. Don't run
+`docker compose down -v`: `-v` deletes the volume. The `vector` extension and the
+`passage_embeddings` table are created the first time you run `embed`.
+
+### Index passages and search (German full-text)
+
+```bash
+python -m insurance_bot.index load
+python -m insurance_bot.index search "nahe Angehörige Pflegezeit" --insurer tk --limit 5
+```
+
+`load` reads `data/chunks/passages.jsonl` (change it with `--passages PATH`) into the
+`passages` table. It keeps every passage field and builds a German `tsvector`: the title
+weighs most, then the headings, then the body. Running it again is safe:
+
+- Unchanged passages are left alone, so a second import of the same file changes nothing.
+- Each document in the file counts as complete. In one transaction per document, changed
+  passages are updated, new ones are inserted and passages that are no longer there are
+  deleted. If something fails, that document keeps its old passages.
+- Documents that are not in the file are not touched.
+
+It prints `+inserted ~updated =unchanged -deleted` per document, plus the row count
+before and after.
+
+`search` only searches the given `--insurer`. Results are ranked with `ts_rank_cd` and show
+the heading, an excerpt with matches in `**bold**` and the final URL. It first requires
+all words to match. If nothing does, it tries any word and says so.
+
+### Multilingual vector search (pgvector)
+
+Model: **`intfloat/multilingual-e5-small`**, which gives **384-dimensional** vectors.
+- It is trained for search in about 100 languages, so an English question can find a
+  German passage.
+- At about 118M parameters, it runs on a laptop CPU in seconds for our passages.
+- It is MIT-licensed.
+
+E5 expects `query: ` in front of questions and `passage: ` in front of the texts being
+searched. The code adds these. Each passage is embedded as `passage: <title>` plus a newline
+and the passage text, and vectors are normalized, so search uses cosine distance.
+
+```bash
+python -m insurance_bot.index embed
+python -m insurance_bot.index search "Who counts as a close relative for care leave?" --insurer tk --mode vector
+```
+
+The first `embed` downloads the model into `~/.cache/huggingface`, outside the repo.
+Embeddings go into `passage_embeddings` with the `model_id` and the passage's `content_hash`.
+
+- Running `embed` again skips passages whose embedding is still fresh.
+- An embedding is fresh when its content hash matches and it is newer than the passage's
+  last change.
+- After `load` changes a passage, its old embedding is left out of vector search until
+  `embed` runs again. The search output says how many passages were left out.
+- Deleted passages lose their embeddings automatically.
+
+`search --mode keyword` (the default) is the unchanged German full-text search, kept as a
+baseline. To see where one passage ranks in both modes:
+
+```bash
+python -m insurance_bot.index compare \
+  "Wer zählt bei der Pflegezeit als naher Angehöriger?" \
+  "Who counts as a close relative for care leave?" \
+  --insurer tk --heading "Wer sind nahe Angehörige?" --top 5
+```
+
+### Fetch one TK page
+
+```bash
+scrapy runspider src/insurance_bot/crawl/tk_page_spider.py -a url="https://www.tk.de/..." -O data/records.jsonl
+```
+
+This saves the raw HTML under `data/raw/tk/` and writes one JSON record with
+`insurer_id`, `source_url` (the URL requested), `final_url` (after redirects),
+`http_status`, `content_type` and `raw_path`.
+Check that the record points at a real file:
+
+```bash
+python -c "import json, pathlib; r = json.loads(open('data/records.jsonl').readline()); print(r['raw_path'], pathlib.Path(r['raw_path']).is_file())"
+```
+
+## Bilingual retrieval benchmark
+
+```bash
+python -m insurance_bot.eval.retrieval benchmarks/tk_bilingual_retrieval.json
+```
+
+This compares four retrieval methods on five reviewed English/German question pairs (top
+5, insurer `tk`): English vector search, German keyword search, German vector search, and
+German vector search on a German query that Claude writes from the English question. It
+prints each expected passage's rank, or a miss with the actual top result, and top-1/top-5
+totals. Each run is saved to `data/eval/` with a UTC timestamp. Before it runs, the
+passages must be loaded and embedded, and the benchmark file must have
+`"status": "reviewed"`.
+
+The rewrite method needs the `llm` extra and Anthropic credentials. Each run makes five
+short calls to `claude-haiku-5-5` (about $0.0002 in total):
+
+```bash
+python -m pip install -e ".[llm]"
+ant auth login   # or set ANTHROPIC_API_KEY in .env
+```
+
+Add `--skip-rewrite` to run the three methods that need no LLM. The method table, rules
+and results so far are in [docs/retrieval-benchmark.md](docs/retrieval-benchmark.md).
+
+### Compare saved runs in Jupyter
+
+```bash
+python -m pip install -e ".[notebooks]"
+jupyter lab notebooks/retrieval_benchmark_runs.ipynb
+```
+
+The notebook reads every `data/eval/*.json` file and shows top-1/top-5 totals, per-question
+ranks per run, and the misses with their actual top results. It reports retrieval on five
+questions only. Clear its outputs before committing:
+
+```bash
+jupyter nbconvert --clear-output --inplace notebooks/retrieval_benchmark_runs.ipynb
+```
+
+## Tests
+
+```bash
+python -m pytest                       # default: offline, synthetic fixtures, no paid calls
+```
+
+Database tests run only when `TEST_DATABASE_URL` is set. Each test uses its own temporary
+schema, which is dropped afterwards:
+
+```bash
+TEST_DATABASE_URL="$(grep ^DATABASE_URL= .env | cut -d= -f2-)" python -m pytest -m postgres
+```
+
+Real-model tests download the E5 model and run only when you ask for them:
+
+```bash
+RUN_MODEL_TESTS=1 python -m pytest -m model
+```
+
+No test calls the Anthropic API. The rewriter is tested with a stub.
+
+GitHub Actions (`.github/workflows/tests.yml`) runs the offline tests on Python 3.11 and
+3.13, and the database tests against a `pgvector/pgvector:pg17` service container. Model
+tests are not run in CI.
+
+## Project layout
+
+```
+src/insurance_bot/
+  insurers.py              per-insurer settings (hosts, robots.txt, extraction rules)
+  config.py                .env loading and DATABASE_URL
+  crawl/sitemaps.py        pure robots.txt, sitemap XML and path-prefix helpers
+  crawl/storage.py         save raw HTML, build metadata records, read discovery files
+  crawl/tk_sitemap_spider.py  sitemap discovery (optional prefix filter)
+  crawl/tk_fetch_spider.py    bounded download of discovered pages
+  crawl/tk_page_spider.py  fetch one page, save raw HTML + JSON record
+  extract/html_text.py     pure HTML -> title + structured text
+  extract/cli.py           extraction command (records.jsonl -> documents.jsonl)
+  chunk/passages.py        pure heading-aware chunking and chunk IDs
+  chunk/cli.py             chunking command (documents.jsonl -> passages.jsonl)
+  index/passages_file.py   read and check passages.jsonl (no database)
+  index/db.py              PostgreSQL schema, safe re-indexing, German keyword search
+  index/embeddings.py      E5 model wrapper and input formats
+  index/vectors.py         pgvector storage, freshness checks, vector search
+  index/__main__.py        index command: load / embed / search / compare
+  eval/retrieval.py        bilingual retrieval benchmark
+  eval/rewrite.py          Claude rewrite of English questions into German queries
+  eval/compare_runs.py     pure helpers to compare saved benchmark runs
+benchmarks/                benchmark questions and expected passages (no TK text)
+docs/                      data model, design decisions, crawl scope, benchmark
+notebooks/                 Jupyter analysis of saved benchmark runs
+tests/                     pytest tests with synthetic fixtures
+.github/workflows/         CI
+compose.yaml               local PostgreSQL + pgvector
+.env.example               settings template (copy to .env)
+data/                      everything generated locally, ignored by Git
+```
+
+## Crawling rules and source content
+
+All spiders obey robots.txt, wait 2 seconds between requests, send a descriptive user
+agent, and only request the hosts listed for the insurer in `insurers.py`. The fetch
+spider also checks every redirect before following it. Downloaded pages, extracted text,
+passages and results stay in `data/` and are not part of this repository. TK content
+belongs to TK. Run your own crawl to reproduce the index.

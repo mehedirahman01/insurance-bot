@@ -1,0 +1,44 @@
+# Python virtual environment (each person creates their own)
+.venv/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+
+# Crawl output: raw HTML, JSON records, anything generated
+data/
+
+# Secrets (API keys, passwords). Only the placeholder template is versioned.
+.env
+.env.*
+!.env.example
+
+# Jupyter notebook autosaves
+.ipynb_checkpoints/
+
+# Test and tool caches
+.pytest_cache/
+.scrapy/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local model downloads and database files, if ever placed in the repo
+models/
+.cache/
+*.sqlite
+*.db
+pgdata/
+
+# Editors
+.vscode/
+.idea/
+
+# macOS Finder files
+.DS_Store
+
+# Packaging build output
+*.egg-info/
+build/
+dist/

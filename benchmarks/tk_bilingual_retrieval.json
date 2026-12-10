@@ -1,0 +1,60 @@
+{
+  "name": "tk_bilingual_retrieval",
+  "version": 1,
+  "status": "reviewed",
+  "insurer_id": "tk",
+  "top_k": 5,
+  "description": "Five English questions with fixed German rewrites over the 38 indexed TK care-insurance passages. References are headings and URLs only; no TK passage text is stored here.",
+  "cases": [
+    {
+      "id": "close-relatives",
+      "question_en": "Who counts as a close relative for care leave?",
+      "question_de": "Wer zählt bei der Pflegezeit als naher Angehöriger?",
+      "expected": {
+        "heading": "Wer sind nahe Angehörige?",
+        "final_url": "https://www.tk.de/techniker/pflegeversicherung/leistung-fuer-pflegende/pflegezeit_2009984",
+        "chunk_id": "tk-4a1728d230c2-006"
+      }
+    },
+    {
+      "id": "care-level-duration",
+      "question_en": "How long does it take to get my care level after I apply?",
+      "question_de": "Wie lange dauert es nach dem Antrag, bis mein Pflegegrad feststeht?",
+      "expected": {
+        "heading": "Wie schnell wird der Pflegegrad festgestellt?",
+        "final_url": "https://www.tk.de/techniker/pflegeversicherung/antrag-pflegeversicherung-pflegegrad-ermitteln_2001224",
+        "chunk_id": "tk-b2150385c8b8-004"
+      }
+    },
+    {
+      "id": "course-costs",
+      "question_en": "Does TK pay for caregiver training courses?",
+      "question_de": "Bezahlt die TK einen Pflegekurs für pflegende Angehörige?",
+      "expected": {
+        "heading": "Übernimmt die TK die Kosten für Pflegekurse?",
+        "final_url": "https://www.tk.de/techniker/pflegeversicherung/leistung-fuer-pflegende/pflegekurse_2009978",
+        "chunk_id": "tk-49e40c94620e-002"
+      }
+    },
+    {
+      "id": "respite-care",
+      "question_en": "What support is available if I briefly can’t care for my relative at home?",
+      "question_de": "Welche Unterstützung gibt es, wenn ich meinen Angehörigen vorübergehend nicht zu Hause pflegen kann?",
+      "expected": {
+        "heading": "Verhinderungspflege",
+        "final_url": "https://www.tk.de/techniker/pflegeversicherung/leistung-fuer-pflegende_2001242",
+        "chunk_id": "tk-5b18220b7387-006"
+      }
+    },
+    {
+      "id": "home-visit-advice",
+      "question_en": "Can a care advisor visit me at home?",
+      "question_de": "Kann eine Pflegeberaterin auch zu mir nach Hause kommen?",
+      "expected": {
+        "heading": "Kommt die Pflegeberaterin oder der Pflegeberater auch zu mir nach Hause?",
+        "final_url": "https://www.tk.de/techniker/pflegeversicherung/ueber-die-tk-pflegeversicherung/pflegeberatung_2039354",
+        "chunk_id": "tk-5fc1fd06d6af-004"
+      }
+    }
+  ]
+}

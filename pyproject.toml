@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "insurance-bot"
+version = "0.1.0"
+description = "Terminal chatbot that answers health insurance questions from official German insurer sources."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "lxml>=5",
+    "psycopg[binary]>=3.2",
+    "scrapy>=2.13",
+    "w3lib>=2.1",
+]
+
+[project.scripts]
+insurance-bot-extract = "insurance_bot.extract.cli:main"
+insurance-bot-chunk = "insurance_bot.chunk.cli:main"
+insurance-bot-index = "insurance_bot.index.__main__:main"
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8",
+]
+# Local embedding model for vector search (pulls in PyTorch, CPU is enough).
+embeddings = [
+    "sentence-transformers>=3",
+]
+# Claude, used by the benchmark's en_rewrite_de_vector method.
+llm = [
+    "anthropic>=2",
+]
+# Jupyter analysis of saved benchmark runs (notebooks/).
+notebooks = [
+    "jupyter>=1",
+    "pandas>=2.2",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "postgres: needs a PostgreSQL database in TEST_DATABASE_URL (skipped otherwise)",
+    "model: downloads the real embedding model; runs only with RUN_MODEL_TESTS=1",
+]
