@@ -1,6 +1,6 @@
 # insurance_bot
 
-A Python terminal chatbot, in progress, that will answer English and German questions about
+A Python terminal chatbot, in progress, that answers English and German questions about
 German statutory health and long-term care insurance. It uses official public pages (and
 later PDFs) from three German insurers. **TK (Techniker Krankenkasse)** is the first insurer.
 The other two will be added through configuration.
@@ -19,9 +19,10 @@ no insurance advice.
 | PostgreSQL index, German keyword search, insurer filter | done |
 | Multilingual vector search (pgvector + E5) | done |
 | Bilingual retrieval benchmark (5 EN/DE questions) + notebook | done |
-| Claude rewrite of English questions into German queries | done (benchmark method) |
+| Claude rewrite of English questions into German queries | done (used by the benchmark and `ask`) |
+| `ask` command: language detection, cited answers (Claude + Pydantic) | done (TK) |
 | PDFs, resumable crawl state, per-insurer status report | later |
-| Hybrid ranking, cited answers (LLM + Pydantic), `ask` command | later |
+| Hybrid ranking | later |
 | Other two insurers, Langfuse tracing, Airflow scheduling | later |
 
 ## Architecture and data flow
@@ -34,6 +35,7 @@ robots.txt -> sitemaps --(tk_sitemap_spider)--> data/discovered.jsonl
    --(index load)--> PostgreSQL passages (German tsvector)
    --(index embed)--> PostgreSQL passage_embeddings (pgvector, E5)
    --(index search / eval.retrieval)--> ranked passages, data/eval/*.json
+   --(ask)--> detect EN/DE -> German search query -> top 5 passages -> cited answer
    --(notebooks/)--> comparison of benchmark runs
 ```
 
@@ -49,7 +51,7 @@ time. Everything under `data/` is generated locally and never committed. Details
 - macOS or Linux shell (Windows: use `.venv\Scripts\activate`)
 - Docker Desktop, or Docker Engine with Compose, for PostgreSQL
 - Internet access to `www.tk.de` (crawl) and `huggingface.co` (first `embed` downloads about 470 MB)
-- Optional: an Anthropic account for the benchmark's rewrite method
+- An Anthropic account for `ask` (optional if you only crawl, index and search)
 
 ## Environment variables
 
@@ -61,7 +63,7 @@ already exported in your shell take precedence over `.env`.
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Docker Compose | `insurance_bot`, your password, `insurance_bot` |
 | `POSTGRES_PORT` | Docker Compose (host port) | `5433` |
 | `DATABASE_URL` | Python commands | `postgresql://insurance_bot:<password>@localhost:5433/insurance_bot` |
-| `ANTHROPIC_API_KEY` | benchmark rewrite method (optional; or `ant auth login`) | unset |
+| `ANTHROPIC_API_KEY` | `ask`, benchmark rewrite method (or use `ant auth login`) | unset |
 | `TEST_DATABASE_URL` | opt-in database tests | same as `DATABASE_URL` |
 | `RUN_MODEL_TESTS` | opt-in real-model tests | `1` |
 
@@ -74,7 +76,7 @@ Run everything from the project root, the folder that contains `pyproject.toml`.
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -e ".[test,embeddings]"
+python -m pip install -e ".[test,embeddings,llm]"
 python -m pytest                       # offline tests, no network
 
 # 2. Start PostgreSQL 17 + pgvector on localhost:5433
@@ -98,7 +100,11 @@ python -m insurance_bot.index embed    # first run downloads the E5 model
 python -m insurance_bot.index search "nahe Angehörige Pflegezeit" --insurer tk --limit 5
 python -m insurance_bot.index search "Who counts as a close relative for care leave?" --insurer tk --mode vector
 
-# 6. Benchmark (add --skip-rewrite if you have no Anthropic credentials)
+# 6. Ask a question (needs Anthropic credentials)
+ant auth login                         # or set ANTHROPIC_API_KEY in .env
+python -m insurance_bot.ask "Who counts as a close relative for care leave?" --insurer tk
+
+# 7. Benchmark (add --skip-rewrite if you have no Anthropic credentials)
 python -m insurance_bot.eval.retrieval benchmarks/tk_bilingual_retrieval.json --skip-rewrite
 ```
 
@@ -106,6 +112,55 @@ python -m insurance_bot.eval.retrieval benchmarks/tk_bilingual_retrieval.json --
 different pages than the sample used for the benchmark. If an expected benchmark passage
 is missing, the benchmark stops and names the case. The benchmark's five pages are listed
 by URL in `benchmarks/tk_bilingual_retrieval.json`.
+
+## Ask a question
+
+```bash
+# The language is detected from the question
+python -m insurance_bot.ask "Who counts as a close relative for care leave?" --insurer tk
+python -m insurance_bot.ask "Wie lange dauert es nach dem Antrag, bis mein Pflegegrad feststeht?" --insurer tk
+
+# Too short to detect, so choose the language yourself
+python -m insurance_bot.ask "Pflegekurs Kosten" --insurer tk --lang de
+```
+
+Output of the second command, from a live run on 2026-12-11 (wording varies between runs):
+
+```
+In der Regel dauert es nach dem Pflegeantrag höchstens 25 Arbeitstage (etwa 5 Wochen), bis Ihnen der Pflegegrad mitgeteilt wird. [1]
+Sie können notwendige Unterstützung, etwa durch einen Pflegedienst, schon vorher in Anspruch nehmen; Sie bezahlen den Pflegedienst zunächst selbst, und sobald der Pflegegrad feststeht, werden die Kosten rückwirkend übernommen. [1]
+
+Quellen:
+[1] Wie schnell wird der Pflegegrad festgestellt?
+    https://www.tk.de/techniker/pflegeversicherung/antrag-pflegeversicherung-pflegegrad-ermitteln_2001224
+```
+
+**Coverage:** only TK, and only 5 of its long-term care pages (38 passages): care leave,
+care courses, care advice, benefits for caregivers, and applying for a care level. Other
+questions, such as "Does TK cover dental implants?", get an "evidence not sufficient" reply.
+
+How it works:
+
+1. **Language.** Function words ("the", "how", "der", "wie") are counted locally, with no
+   API call. Very short, mixed or other-language questions are not guessed: the command
+   asks for `--lang en` or `--lang de`. `--lang` always skips detection. Languages close to
+   German, such as Dutch, can occasionally be mistaken for it.
+2. **Search.** An English question is first rewritten by Claude Haiku into a German search
+   query. A German question is searched as it is. E5 vector search returns the insurer's
+   top 5 passages.
+3. **Answer.** Claude answers the original question from those passages only. Every statement
+   must cite a supplied passage, or the answer is rejected. Headings and URLs come
+   from the database, not from the model. This proves that a source exists, not that it
+   supports the sentence, so check the source before relying on an answer.
+
+Options: `--verbose` shows the search query and retrieved passages on stderr.
+`--answer-model` (default `claude-opus-5-5`) and `--rewrite-model` (default
+`claude-haiku-5-5`) change the Claude models. Your question and the retrieved passages are sent
+to the Anthropic API. The same command is installed as `insurance-bot-ask`.
+
+Exit codes: `0` answer or insufficient evidence, `1` a stage failed (the message starts with
+`Database`, `Embedding`, `Query rewrite`, `Claude API` or `Answer validation error`), `2` the
+question, insurer or language needs fixing.
 
 ## Example query
 
@@ -389,7 +444,7 @@ Real-model tests download the E5 model and run only when you ask for them:
 RUN_MODEL_TESTS=1 python -m pytest -m model
 ```
 
-No test calls the Anthropic API. The rewriter is tested with a stub.
+No test calls the Anthropic API. The rewriter and `ask` are tested with fakes.
 
 GitHub Actions (`.github/workflows/tests.yml`) runs the offline tests on Python 3.11 and
 3.13, and the database tests against a `pgvector/pgvector:pg17` service container. Model
@@ -400,7 +455,7 @@ tests are not run in CI.
 ```
 src/insurance_bot/
   insurers.py              per-insurer settings (hosts, robots.txt, extraction rules)
-  config.py                .env loading and DATABASE_URL
+  config.py                .env loading, DATABASE_URL, hiding secrets in errors
   crawl/sitemaps.py        pure robots.txt, sitemap XML and path-prefix helpers
   crawl/storage.py         save raw HTML, build metadata records, read discovery files
   crawl/tk_sitemap_spider.py  sitemap discovery (optional prefix filter)
@@ -415,6 +470,11 @@ src/insurance_bot/
   index/embeddings.py      E5 model wrapper and input formats
   index/vectors.py         pgvector storage, freshness checks, vector search
   index/__main__.py        index command: load / embed / search / compare
+  ask/language.py          local English/German detection
+  ask/answer.py            answer request, Pydantic schema, citation checks, output
+  ask/pipeline.py          question -> search query -> passages -> cited answer
+  ask/errors.py            errors labelled by stage
+  ask/__main__.py          ask command
   eval/retrieval.py        bilingual retrieval benchmark
   eval/rewrite.py          Claude rewrite of English questions into German queries
   eval/compare_runs.py     pure helpers to compare saved benchmark runs

@@ -70,6 +70,11 @@ def test_vector_search_ranks_by_meaning_and_filters_insurer(vconn, indexed, hash
 
     assert results[0]["heading"] == "Wer sind nahe Angehörige?"
     assert {r["final_url"] for r in results} <= {A, B}
+    assert {r["insurer_id"] for r in results} == {"tk"}
+    # Everything the ask command needs to cite a passage:
+    assert results[0]["text"].startswith("## Wer sind nahe Angehörige?")
+    assert results[0]["heading_path"] == ["Pflegezeit", "Wer sind nahe Angehörige?"]
+    assert results[0]["source_url"] == A
     assert vectors.rank_of_heading(results, "Wer sind nahe Angehörige?") == 1
     assert vectors.rank_of_heading(results, "Gibt es nicht") is None
 

@@ -31,5 +31,14 @@ Short notes on choices that are not obvious from the code.
 - **Claude Haiku for the rewrite.** The rewrite is a short, cheap task. The default model
   is `claude-haiku-5-5`, and `--rewrite-model` changes it. The SDK is an optional extra,
   and default tests use a stub, so no test needs a key or makes a paid call.
+- **Function-word language detection.** `ask` counts common English and German function
+  words. It needs no dependency or API call and abstains when the evidence is thin or mixed.
+  Statistical detectors handle more languages but tend to guess on short questions.
+- **A citation for every statement.** Claude returns statements with short IDs (`S1` to `S5`)
+  as structured output. Python resolves them to retrieved passages and rejects the whole
+  answer if any ID is unknown or missing. URLs are never sent to the model. Whether a
+  passage really supports a statement still needs evaluation.
+- **Opus for answers, Haiku for rewrites.** Keeping conditions and noticing missing evidence
+  is harder than translating a query. `--answer-model` changes it.
 - **No source text in Git.** Raw HTML, extracted text, passages and results stay in
   `data/`. Benchmarks reference passages by heading and URL only.

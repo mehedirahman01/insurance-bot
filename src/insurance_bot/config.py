@@ -1,8 +1,10 @@
 """Runtime settings read from environment variables (and an optional .env file)."""
 
 import os
+import re
 from collections.abc import Iterable, Mapping, MutableMapping
 from pathlib import Path
+from urllib.parse import unquote
 
 
 def parse_env_lines(lines: Iterable[str]) -> dict[str, str]:
@@ -65,3 +67,28 @@ def database_url(environ: Mapping[str, str] = os.environ) -> str:
             "or export DATABASE_URL=postgresql://user:password@localhost:5433/insurance_bot"
         )
     return url
+
+
+SECRET_VARIABLES = ("DATABASE_URL", "POSTGRES_PASSWORD", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+def redact_secrets(text: str, environ: Mapping[str, str] = os.environ) -> str:
+    """Removes credentials from text before it is printed.
+
+    Args:
+        text: For example an error message.
+        environ: Environment holding the secrets (``os.environ`` by default).
+
+    Returns:
+        The text with known secrets, URL passwords and Anthropic keys replaced
+        by ``***``.
+    """
+    secrets = {environ.get(name, "").strip() for name in SECRET_VARIABLES}
+    url_password = re.search(r"://[^:/@\s]*:(.+)@", environ.get("DATABASE_URL", ""))
+    if url_password:
+        secrets |= {url_password[1], unquote(url_password[1])}
+    for secret in sorted(secrets, key=len, reverse=True):
+        if len(secret) >= 4:  # shorter values would blank out ordinary words
+            text = text.replace(secret, "***")
+    text = re.sub(r"(://[^:/@\s]*):[^@\s]+@", r"\1:***@", text)
+    return re.sub(r"sk-ant-[\w-]+", "***", text)

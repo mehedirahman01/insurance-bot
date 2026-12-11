@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = [
     "lxml>=5",
     "psycopg[binary]>=3.2",
+    "pydantic>=2",
     "scrapy>=2.13",
     "w3lib>=2.1",
 ]
@@ -19,6 +20,7 @@ dependencies = [
 insurance-bot-extract = "insurance_bot.extract.cli:main"
 insurance-bot-chunk = "insurance_bot.chunk.cli:main"
 insurance-bot-index = "insurance_bot.index.__main__:main"
+insurance-bot-ask = "insurance_bot.ask.__main__:main"
 
 [project.optional-dependencies]
 test = [
@@ -28,7 +30,7 @@ test = [
 embeddings = [
     "sentence-transformers>=3",
 ]
-# Claude, used by the benchmark's en_rewrite_de_vector method.
+# Claude, used by the ask command and the benchmark's en_rewrite_de_vector method.
 llm = [
     "anthropic>=2",
 ]

@@ -61,7 +61,8 @@ ON CONFLICT (chunk_id, model_id) DO UPDATE SET
 """
 
 VECTOR_SEARCH_SQL = f"""
-SELECT p.chunk_id, p.title, p.heading, p.final_url,
+SELECT p.chunk_id, p.insurer_id, p.title, p.heading, p.heading_path, p.source_url,
+       p.final_url, p.text,
        regexp_replace(p.text, '^#+ [^\\n]*\\n+', '') AS excerpt,
        1 - (e.embedding <=> %(query_vector)s::vector) AS rank
 FROM passage_embeddings e
@@ -173,8 +174,10 @@ def vector_search(
         limit: Maximum number of results.
 
     Returns:
-        Result dicts with ``chunk_id``, ``title``, ``heading``, ``final_url``,
-        ``excerpt`` and ``rank`` (cosine similarity, higher is closer).
+        Result dicts with ``chunk_id``, ``insurer_id``, ``title``, ``heading``,
+        ``heading_path``, ``source_url``, ``final_url``, ``text`` (the full
+        passage), ``excerpt`` (without its heading line) and ``rank`` (cosine
+        similarity, higher is closer).
     """
     params = {
         "query_vector": to_pgvector(embedder.embed_query(query)),
