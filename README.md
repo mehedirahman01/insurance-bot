@@ -1,9 +1,5 @@
 # insurance_bot
 
-> **[Live demo](https://insurance-bot-1061778970809.europe-west1.run.app)** — TK member chat in English and German.
-> It searches TK's official pages for free; Claude answers are switched off for now. The first visit
-> after a quiet period takes about 30 seconds to start.
-
 A Python chatbot for the browser and the terminal, in progress, that answers English and German questions about
 German statutory health and long-term care insurance. It uses official public pages (and
 later PDFs) from three German insurers. **TK (Techniker Krankenkasse)** is the first insurer.
@@ -11,6 +7,19 @@ The other two will be added through configuration.
 
 This is a learning and portfolio project. It is not affiliated with any insurer and gives
 no insurance advice.
+
+## Live demo
+
+**[Open the live demo](https://insurance-bot-1061778970809.europe-west1.run.app)**
+
+The demo is the TK chat page, hosted on Google Cloud Run with the index in Neon PostgreSQL.
+
+- **Languages:** English and German, detected from each message.
+- **Answers:** Claude Haiku, with citations to official TK pages, up to 25 answers a day.
+- **After the daily limit:** free search of TK's pages until midnight (Europe/Berlin).
+- **Start-up:** the first visit after a quiet period takes about 30 seconds.
+
+Setup and costs are described in [docs/cloud-run.md](docs/cloud-run.md).
 
 ## Current scope
 
@@ -27,7 +36,7 @@ no insurance advice.
 | Claude turns questions into German search queries | done (`ask`; the benchmark has its own version) |
 | `ask` command: short cited answers, follow-up questions (Claude + Pydantic) | done (TK) |
 | Chat page: live answers with follow-ups, free source search | done (TK) |
-| Hosting: public demo on Cloud Run with Neon (scales to zero) | live, Claude answers off |
+| Hosting: public demo on Cloud Run with Neon (scales to zero) | live, Haiku answers on (50 calls a day) |
 | Hosting alternative: Docker Compose on a VPS with HTTPS and a reviewer login | ready, not deployed |
 | Answer-quality evaluation (20 cases, manual review) | done (TK) |
 | PDFs, TK's English pages | later |
