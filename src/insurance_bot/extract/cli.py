@@ -53,8 +53,10 @@ def extract_documents(
         report: Filled in as records are processed.
 
     Yields:
-        One document dict per page with non-empty text.
+        One document dict per page with non-empty text. A page saved twice (after
+        a redirect or a later crawl) gives one document, from its last record.
     """
+    usable: dict[tuple[str, str], dict] = {}
     for number, line in enumerate(record_lines, start=1):
         if not line.strip():
             continue
@@ -63,11 +65,15 @@ def extract_documents(
             missing = [name for name in REQUIRED_FIELDS if not record.get(name)]
             if missing:
                 raise ValueError(f"missing {', '.join(missing)}")
-            insurer = get_insurer(record["insurer_id"])
+            get_insurer(record["insurer_id"])
         except (json.JSONDecodeError, ValueError, KeyError, AttributeError) as error:
             report.invalid_records.append(f"line {number}: {error}")
             continue
+        key = (record["insurer_id"], record.get("final_url") or record["source_url"])
+        usable[key] = record
 
+    for record in usable.values():
+        insurer = get_insurer(record["insurer_id"])
         raw_path = base_dir / record["raw_path"]
         if not raw_path.is_file():
             report.missing_files.append(record["raw_path"])

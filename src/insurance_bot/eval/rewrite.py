@@ -23,23 +23,29 @@ REWRITE_INSTRUCTIONS = (
 Rewriter = Callable[[str], str]
 
 
-def rewrite_request(question_en: str, model: str) -> dict:
+def rewrite_request(question: str, model: str, instructions: str = REWRITE_INSTRUCTIONS,
+                    schema: dict | None = None) -> dict:
     """Builds the Messages API request for one rewrite.
 
     Args:
-        question_en: The English question, exactly as the user asked it.
+        question: The question, exactly as the user asked it.
         model: Claude model ID.
+        instructions: The system prompt.
+        schema: JSON schema the output must follow, or None for plain text.
 
     Returns:
         Keyword arguments for ``client.messages.create``. The only user content
-        is the English question.
+        is the question.
     """
+    output_config = {"effort": "low"}
+    if schema:
+        output_config["format"] = {"type": "json_schema", "schema": schema}
     return {
         "model": model,
         "max_tokens": 1024,
-        "system": REWRITE_INSTRUCTIONS,
-        "output_config": {"effort": "low"},
-        "messages": [{"role": "user", "content": question_en}],
+        "system": instructions,
+        "output_config": output_config,
+        "messages": [{"role": "user", "content": question}],
     }
 
 
@@ -62,15 +68,21 @@ def clean_rewrite(text: str) -> str:
     return query
 
 
-def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None) -> Rewriter:
+def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None, *,
+                         instructions: str = REWRITE_INSTRUCTIONS, schema: dict | None = None,
+                         clean=clean_rewrite) -> Callable:
     """Creates a rewriter that calls Claude once per question.
 
     Args:
         model: Claude model ID (default: Haiku, the cheapest).
         client: An ``anthropic.Anthropic`` client; tests pass a fake.
+        instructions: The system prompt.
+        schema: JSON schema the output must follow, or None for plain text.
+        clean: Turns the model's text into the result.
 
     Returns:
-        A function from English question to German query.
+        A function from question to whatever ``clean`` returns, by default one
+        German query.
 
     Raises:
         RuntimeError: If the ``anthropic`` package is missing, or (when called)
@@ -86,9 +98,10 @@ def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None) -> Rew
             ) from error
         client = anthropic.Anthropic()
 
-    def rewrite(question_en: str) -> str:
+    def rewrite(question: str):
         try:
-            response = client.messages.create(**rewrite_request(question_en, model))
+            response = client.messages.create(**rewrite_request(question, model, instructions,
+                                                                schema))
         except Exception as error:  # anthropic.APIError and friends; keep the message.
             raise RuntimeError(
                 f"Rewriting with {model} failed: {error}. Check your credentials "
@@ -97,6 +110,6 @@ def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None) -> Rew
         if response.stop_reason not in ("end_turn", "stop_sequence"):
             raise RuntimeError(f"Rewriting with {model} stopped early ({response.stop_reason}).")
         text = "".join(block.text for block in response.content if block.type == "text")
-        return clean_rewrite(text)
+        return clean(text)
 
     return rewrite

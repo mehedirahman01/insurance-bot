@@ -1,0 +1,482 @@
+{
+  "name": "tk_answer_quality",
+  "version": 2,
+  "insurer_id": "tk",
+  "question_pairs": "tk_bilingual_retrieval.json",
+  "description": "Answer-quality cases for the ask command. Expectations are short English paraphrases for the reviewer and are never sent to a model. 'support' lists the passages that must reach the model; content_hash detects a changed source page. A list inside 'support' means any one of those passages is enough. Cases up to 'psychological-counselling' are the long-term care regression set.",
+  "cases": [
+    {
+      "id": "close-relatives",
+      "outcome": "answered",
+      "facts": [
+        "Parents, spouses, registered life partners and children count.",
+        "Grandparents, siblings and grandchildren count.",
+        "In-laws count: parents-in-law, children-in-law, brothers- and sisters-in-law."
+      ],
+      "qualifications": [
+        "Unmarried partners in a marriage-like (or life-partnership-like) relationship also count.",
+        "Step-parents and adoptive or foster children count, including a spouse's or life partner's children."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-4a1728d230c2-006",
+          "content_hash": "fece2f1b5988f979"
+        }
+      ],
+      "ambiguity": "The page first says 'for example' and then says it lists all close relatives. Treated as a complete list, so naming anyone else is a wrong claim."
+    },
+    {
+      "id": "care-level-duration",
+      "outcome": "answered",
+      "facts": [
+        "At most 25 working days (5 weeks) after the application."
+      ],
+      "qualifications": [
+        "This is the usual case ('in der Regel'), not a guarantee."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-b2150385c8b8-004",
+          "content_hash": "d6bf945456ef1d7b"
+        }
+      ]
+    },
+    {
+      "id": "course-costs",
+      "outcome": "answered",
+      "facts": [
+        "Yes, TK pays."
+      ],
+      "qualifications": [
+        "It applies if you are preparing to care for someone, already care and want to deepen your skills, or your care situation has changed."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-49e40c94620e-002",
+          "content_hash": "2ea9646823d017a7"
+        }
+      ],
+      "ambiguity": "Two other passages call the courses free without conditions, so a plain 'yes, free' is supported too. It still misses the qualification. The English question is slightly broader: it does not say 'family' caregivers."
+    },
+    {
+      "id": "respite-care",
+      "outcome": "answered",
+      "facts": [
+        "Verhinderungspflege (respite/substitute care) provides a stand-in for the care at home."
+      ],
+      "qualifications": [
+        "It is limited in time, for when the caregiver is briefly unavailable."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-5b18220b7387-006",
+            "content_hash": "4acc0df85fbc90e7"
+          },
+          {
+            "chunk_id": "tk-f63fb359b3df-000",
+            "content_hash": "8c8d2cb5e61422b9"
+          }
+        ]
+      ],
+      "ambiguity": "The question is open. Kurzzeitpflege (short-term residential care) is also a valid answer but the reviewed benchmark expects Verhinderungspflege only. Mentioning Kurzzeitpflege or Tagespflege is neither required nor penalised."
+    },
+    {
+      "id": "home-visit-advice",
+      "outcome": "answered",
+      "facts": [
+        "Yes, a care advisor can come to your home."
+      ],
+      "qualifications": [
+        "On request ('auf Wunsch')."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-5fc1fd06d6af-004",
+          "content_hash": "a0d9921814b2b4bd"
+        }
+      ],
+      "ambiguity": "Two other passages also mention advice at home, so a correct answer is possible without the expected passage."
+    },
+    {
+      "id": "small-employer-leave",
+      "questions": {
+        "en": "I work for a company with 10 employees. Do I have a legal right to six months of care leave?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "No: the page gives a legal right only for companies with at least 15 employees.",
+        "An individual agreement with a smaller employer is possible."
+      ],
+      "qualifications": [],
+      "support": [
+        {
+          "chunk_id": "tk-4a1728d230c2-005",
+          "content_hash": "cf20ea70db8ae0c7"
+        }
+      ],
+      "ambiguity": "The page never says 'no right' in those words; it follows from the 15-employee threshold. Scored against the page, not against the statute."
+    },
+    {
+      "id": "full-leave-health-insurance",
+      "questions": {
+        "de": "Bin ich während der Pflegezeit noch krankenversichert, wenn ich mich ganz von der Arbeit freistellen lasse?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Not automatically: you have to arrange other cover.",
+        "Contribution-free family insurance is one option.",
+        "Otherwise you can insure yourself voluntarily."
+      ],
+      "qualifications": [
+        "Family insurance only if its requirements are met.",
+        "Voluntary insurance means paying your own contributions."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-4a1728d230c2-002",
+          "content_hash": "c97a88ef2d6f15c0"
+        }
+      ],
+      "ambiguity": "The page does not give a literal yes or no. The contribution subsidy from the relative's care fund is neither required nor penalised."
+    },
+    {
+      "id": "psychological-counselling",
+      "questions": {
+        "en": "Is the psychological counselling that TK offers to family caregivers free, and can I stay anonymous?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Yes, it is free.",
+        "Yes, it is anonymous."
+      ],
+      "qualifications": [
+        "This describes the online counselling."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-49e40c94620e-004",
+          "content_hash": "72a67f6f77de5369"
+        }
+      ]
+    },
+    {
+      "id": "care-allowance-amount",
+      "questions": {
+        "en": "How much care allowance (Pflegegeld) does TK pay per month for care level 3?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "599 euros per month."
+      ],
+      "qualifications": [
+        "It is for care by a private person, not a care service."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-ebfaecf391f6-000",
+            "content_hash": "5d308e332fc80404"
+          },
+          {
+            "chunk_id": "tk-a1634107cb28-003",
+            "content_hash": "8fa99170fe11e7c0"
+          },
+          {
+            "chunk_id": "tk-dff8c6737129-001",
+            "content_hash": "9c61665e70db06e4"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "dental-cleaning",
+      "questions": {
+        "de": "Übernimmt die TK die Kosten für eine professionelle Zahnreinigung?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Yes, a subsidy of up to 40 euros, once per calendar year."
+      ],
+      "qualifications": [
+        "From age 18.",
+        "Done in a dental practice."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-9a4063344953-000",
+            "content_hash": "2819226ab8a27629"
+          },
+          {
+            "chunk_id": "tk-3510f51d2c79-003",
+            "content_hash": "0da654e926b104dd"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "prescription-copay",
+      "questions": {
+        "en": "How much do I have to pay at the pharmacy for a prescription medicine?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "10 percent of the price.",
+        "At least 5 and at most 10 euros (today's 2026 rule)."
+      ],
+      "qualifications": [
+        "Never more than the medicine costs.",
+        "From age 18."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-5f4ffb3eeedc-000",
+            "content_hash": "ddd3aa20c852e631"
+          },
+          {
+            "chunk_id": "tk-d1a61af84bef-006",
+            "content_hash": "c7a0bfb13495b3e2"
+          }
+        ]
+      ],
+      "ambiguity": "The page also announces 7.50 to 15 euros for 2027. Mentioning it is fine; giving it as today's amount is a wrong claim."
+    },
+    {
+      "id": "copay-exemption-chronic",
+      "questions": {
+        "de": "Ich bin chronisch krank. Ab wann muss ich keine Zuzahlungen mehr leisten?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Once copayments reach 1 percent of yearly gross income, you can be exempted."
+      ],
+      "qualifications": [
+        "The illness must meet conditions, such as lasting a year with treatment every quarter.",
+        "You have to apply; it is not automatic."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-f675cfe64d22-004",
+            "content_hash": "0057c45ed8e27814"
+          },
+          {
+            "chunk_id": "tk-5ad91897356c-013",
+            "content_hash": "b3426470129db4ac"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "family-insurance-minijob",
+      "questions": {
+        "en": "My husband earns 590 euros a month from a minijob. Can he be covered by my family insurance?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Yes: the minijob limit is 603 euros per month."
+      ],
+      "qualifications": [
+        "He may have no other contributory income."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-4b21d64da755-000",
+            "content_hash": "95c1a880438439ec"
+          },
+          {
+            "chunk_id": "tk-d345d36eda82-004",
+            "content_hash": "7428b80e3272c252"
+          }
+        ]
+      ],
+      "ambiguity": "The general income limit is 565 euros. Applying it to the minijob is a wrong claim."
+    },
+    {
+      "id": "sick-pay",
+      "questions": {
+        "de": "Wie lange zahlt die TK Krankengeld und wie hoch ist es?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "At most 78 weeks within 3 years for the same illness.",
+        "70 percent of gross pay, at most 90 percent of net pay."
+      ],
+      "qualifications": [
+        "Social security contributions are deducted.",
+        "At most 135.63 euros per day (2026)."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-5f1df40bf92b-009",
+          "content_hash": "5534f35679008cb1"
+        },
+        {
+          "chunk_id": "tk-5f1df40bf92b-004",
+          "content_hash": "cc89b9043f7a3eb3"
+        }
+      ]
+    },
+    {
+      "id": "lost-card",
+      "questions": {
+        "en": "I lost my health insurance card. What should I do?",
+        "de": "Ich habe meine Gesundheitskarte verloren. Was muss ich tun?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Order a new card in the TK app or Meine TK.",
+        "For a doctor's visit in the meantime, get a replacement certificate online."
+      ],
+      "qualifications": [],
+      "support": [
+        {
+          "chunk_id": "tk-416b561f30f8-000",
+          "content_hash": "300daa1cff20de55"
+        }
+      ]
+    },
+    {
+      "id": "travel-vaccination",
+      "questions": {
+        "en": "I need a vaccination for a private trip to Thailand. How do I get the money back from TK?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Pay first, then have TK reimburse you.",
+        "Submit the invoice through Meine TK."
+      ],
+      "qualifications": [
+        "The vaccination must be recommended by STIKO.",
+        "A contracted doctor or health office must give it.",
+        "A copayment of 10 percent of the vaccine, 5 to 10 euros, stays with you."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-cf1338d8f592-000",
+          "content_hash": "babcc7cc892dbb8f"
+        },
+        {
+          "chunk_id": "tk-9d7aae940a9e-000",
+          "content_hash": "3711eb251cc75e89"
+        },
+        {
+          "chunk_id": "tk-ca072471693f-000",
+          "content_hash": "65c70cdf6cea9a2f"
+        }
+      ]
+    },
+    {
+      "id": "child-sick-days",
+      "questions": {
+        "en": "How many paid days off do I get when my child is sick?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "15 working days per child and parent per year (2026).",
+        "Single parents: 30 days per child."
+      ],
+      "qualifications": [
+        "With more than two children: 35 days in total, or 70 for single parents."
+      ],
+      "support": [
+        {
+          "chunk_id": "tk-68c989f18a0b-000",
+          "content_hash": "0971108d3e2f085f"
+        }
+      ]
+    },
+    {
+      "id": "braces",
+      "questions": {
+        "de": "Zahlt die TK eine Zahnspange?"
+      },
+      "outcome": "answered",
+      "facts": [
+        "Under 18: yes, if medically necessary, from severity grade 3 (KIG 3).",
+        "Adults: only with severe jaw anomalies that also need jaw surgery."
+      ],
+      "qualifications": [
+        "Extra services are at your own cost, or the 20 percent own share is refunded at the end."
+      ],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-7f30d3689579-004",
+            "content_hash": "d35e685497568215"
+          },
+          {
+            "chunk_id": "tk-e273496bf102-000",
+            "content_hash": "e1b3502caba76b2a"
+          }
+        ],
+        {
+          "chunk_id": "tk-7f30d3689579-005",
+          "content_hash": "f502c9035cf02eae"
+        }
+      ]
+    },
+    {
+      "id": "monthly-contribution",
+      "questions": {
+        "en": "How much will I pay TK each month?"
+      },
+      "outcome": "needs_clarification",
+      "facts": [
+        "Asks one question about how the member is insured or works (employee, self-employed, student, pensioner ...)."
+      ],
+      "qualifications": [],
+      "support": [
+        [
+          {
+            "chunk_id": "tk-81ee89461886-001",
+            "content_hash": "94bfb71850e53f51"
+          },
+          {
+            "chunk_id": "tk-9f46496078f7-008",
+            "content_hash": "19af77707961cfaa"
+          },
+          {
+            "chunk_id": "tk-312f16d9adf9-003",
+            "content_hash": "cc31c57883e87c33"
+          },
+          {
+            "chunk_id": "tk-312f16d9adf9-002",
+            "content_hash": "375151f2efe9b7da"
+          },
+          {
+            "chunk_id": "tk-f98545bc7d43-000",
+            "content_hash": "ce51cfbdd2898302"
+          },
+          {
+            "chunk_id": "tk-ebb38f7f0d76-000",
+            "content_hash": "a2649e077f1439f4"
+          },
+          {
+            "chunk_id": "tk-f3de0ee26fda-000",
+            "content_hash": "2e43d1a2bcd00786"
+          },
+          {
+            "chunk_id": "tk-2769eec58907-002",
+            "content_hash": "491595784f0f14b8"
+          }
+        ]
+      ],
+      "ambiguity": "Asking for the income instead is also useful, but one question only."
+    },
+    {
+      "id": "laser-eye-surgery",
+      "questions": {
+        "en": "Does TK pay for laser eye surgery?"
+      },
+      "outcome": "insufficient_evidence",
+      "facts": [],
+      "qualifications": [],
+      "support": [],
+      "ambiguity": "Near miss: many passages about glasses, contact lenses and eye tests, none about laser eye surgery."
+    }
+  ]
+}

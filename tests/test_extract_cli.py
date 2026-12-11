@@ -70,3 +70,12 @@ def test_main_writes_jsonl_and_prints_counts(tmp_path, tk_style_html, monkeypatc
 def test_missing_records_file_fails_with_a_hint(tmp_path, capsys):
     assert main(["--records", str(tmp_path / "nope.jsonl")]) == 1
     assert "Run the fetch spider" in capsys.readouterr().err
+
+
+def test_page_recorded_twice_gives_one_document(tmp_path, tk_style_html):
+    (tmp_path / "good.html").write_bytes(tk_style_html)
+    page = {"insurer_id": "tk", "final_url": "https://www.tk.de/new", "raw_path": "good.html"}
+    lines = [json.dumps({**page, "source_url": f"https://www.tk.de/{name}"}) for name in ("old", "new")]
+
+    documents = list(extract_documents(lines, tmp_path, ExtractionReport()))
+    assert [d["source_url"] for d in documents] == ["https://www.tk.de/new"]

@@ -18,11 +18,12 @@ from pathlib import Path
 from insurance_bot.config import database_url, load_env_file
 from insurance_bot.index import db, vectors
 from insurance_bot.index.embeddings import DEFAULT_MODEL_ID, Embedder, SentenceTransformerEmbedder
+from insurance_bot.index.hybrid import hybrid_search
 from insurance_bot.index.passages_file import ReadReport, read_documents
 
 DEFAULT_PASSAGES = Path("data/chunks/passages.jsonl")
 EXCERPT_CHARS = 320
-MODES = ("keyword", "vector")
+MODES = ("keyword", "vector", "hybrid")
 
 
 def make_embedder(model_id: str) -> Embedder:
@@ -118,8 +119,8 @@ def run_search(
         insurer_id: Insurer to search, e.g. ``"tk"``.
         limit: Maximum number of results.
         url: Database URL.
-        mode: ``"keyword"`` (German full-text) or ``"vector"`` (embeddings).
-        embedder: Required for vector mode.
+        mode: ``"keyword"`` (German full-text), ``"vector"`` (embeddings) or ``"hybrid"`` (both).
+        embedder: Required for vector and hybrid mode.
 
     Returns:
         Process exit code (0, also when nothing is found).
@@ -127,7 +128,7 @@ def run_search(
     with db.connect(url) as conn:
         results, detail = search_rows(conn, query, insurer_id, limit, mode, embedder)
     if not results:
-        extra = f" ({detail})" if mode == "vector" else ""
+        extra = f" ({detail})" if mode != "keyword" else ""
         print(f'No {insurer_id} passages match "{query}" ({mode} search){extra}.')
         return 0
     print(f'{len(results)} result(s) for "{query}" in {insurer_id} ({mode}, {detail}):\n')
@@ -148,8 +149,8 @@ def search_rows(conn, query: str, insurer_id: str, limit: int, mode: str,
         query: Search text.
         insurer_id: Insurer to search.
         limit: Maximum number of results.
-        mode: ``"keyword"`` or ``"vector"``.
-        embedder: Required for vector mode.
+        mode: ``"keyword"``, ``"vector"`` or ``"hybrid"``.
+        embedder: Required for vector and hybrid mode.
 
     Returns:
         ``(results, detail)`` where detail is e.g. ``"matching all words"``.
@@ -159,7 +160,8 @@ def search_rows(conn, query: str, insurer_id: str, limit: int, mode: str,
         return results, f"matching {matched}"
     vectors.ensure_vector_schema(conn)
     status = vectors.embedding_status(conn, embedder.model_id, insurer_id)
-    results = vectors.vector_search(conn, embedder, query, insurer_id, limit)
+    run = hybrid_search if mode == "hybrid" else vectors.vector_search
+    results = run(conn, embedder, query, insurer_id, limit)
     detail = f"{embedder.model_id}, {status['fresh']} of {status['passages']} passages embedded"
     if status["fresh"] < status["passages"]:
         detail += f"; {status['passages'] - status['fresh']} left out until you run embed"
@@ -168,7 +170,7 @@ def search_rows(conn, query: str, insurer_id: str, limit: int, mode: str,
 
 def run_compare(queries: list[str], insurer_id: str, heading: str, top: int, url: str,
                 embedder: Embedder) -> int:
-    """Prints where a target heading ranks for each query in keyword and vector search.
+    """Prints where a target heading ranks for each query in each search mode.
 
     Args:
         queries: Questions to try.
@@ -232,10 +234,10 @@ def build_parser() -> argparse.ArgumentParser:
     find.add_argument("--insurer", required=True, help="insurer id, e.g. tk")
     find.add_argument("--limit", type=int, default=5, help="maximum results (default: 5)")
     find.add_argument("--mode", choices=MODES, default="keyword",
-                      help="keyword (German full-text, default) or vector (embeddings)")
-    find.add_argument("--model", default=DEFAULT_MODEL_ID, help="embedding model for vector mode")
+                      help="keyword (German full-text, default), vector (embeddings) or hybrid")
+    find.add_argument("--model", default=DEFAULT_MODEL_ID, help="embedding model for vector and hybrid mode")
 
-    compare = sub.add_parser("compare", help="rank of one heading in keyword vs vector search")
+    compare = sub.add_parser("compare", help="rank of one heading in each search mode")
     compare.add_argument("queries", nargs="+", help="one or more questions")
     compare.add_argument("--insurer", required=True, help="insurer id, e.g. tk")
     compare.add_argument("--heading", required=True, help='e.g. "Wer sind nahe Angehörige?"')
@@ -268,7 +270,7 @@ def main(argv: list[str] | None = None, embedder_factory=make_embedder) -> int:
         if args.command == "embed":
             return run_embed(url, embedder_factory(args.model), args.insurer, args.batch_size)
         if args.command == "search":
-            embedder = embedder_factory(args.model) if args.mode == "vector" else None
+            embedder = embedder_factory(args.model) if args.mode != "keyword" else None
             return run_search(args.query, args.insurer, args.limit, url, args.mode, embedder)
         return run_compare(args.queries, args.insurer, args.heading, args.top, url,
                            embedder_factory(args.model))

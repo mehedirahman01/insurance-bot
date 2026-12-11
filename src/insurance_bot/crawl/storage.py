@@ -143,3 +143,77 @@ def page_urls_from_jsonl(lines: Iterable[str]) -> list[str]:
             ) from None
         urls.append(url)
     return list(dict.fromkeys(urls))
+
+
+class CrawlLog:
+    """Crawl progress on disk, so a crawl can stop and continue in batches.
+
+    Two append-only JSONL files are used. ``records`` gets one metadata record
+    per saved page, the same format the extract command reads. ``problems`` gets
+    one line per skipped or failed request. Each line is written as soon as it
+    is known, so an interrupted crawl loses nothing that was saved.
+
+    Args:
+        records: Path of the records file, e.g. ``data/records.jsonl``.
+    """
+
+    MAX_ATTEMPTS = 3  # failures (not skips) are retried in this many runs
+
+    def __init__(self, records: Path):
+        self.records = records
+        self.problems = problems_path(records)
+
+    def finished_urls(self) -> set[str]:
+        """Returns URLs that need no further request: saved, skipped or failed too often."""
+        done = {record["source_url"] for record in read_jsonl(self.records)}
+        failures: dict[str, int] = {}
+        for problem in read_jsonl(self.problems):
+            if problem["outcome"] == "skipped":
+                done.add(problem["url"])
+            else:
+                failures[problem["url"]] = failures.get(problem["url"], 0) + 1
+        return done | {url for url, count in failures.items() if count >= self.MAX_ATTEMPTS}
+
+    def saved_pages(self) -> set[str]:
+        """Returns the final URLs (after redirects) of all saved pages."""
+        return {record["final_url"] for record in read_jsonl(self.records)}
+
+    def add_saved(self, record: dict) -> None:
+        """Appends the record of a page whose HTML has been stored."""
+        _append_jsonl(self.records, record)
+
+    def add_problem(self, url: str, outcome: str, reason: str) -> None:
+        """Appends a ``"skipped"`` or ``"failed"`` request and why."""
+        _append_jsonl(self.problems, {"url": url, "outcome": outcome, "reason": reason})
+
+
+def problems_path(records: Path) -> Path:
+    """Returns the problems file that belongs to a records file."""
+    return records.with_name(f"{records.stem}-problems.jsonl")
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Reads a JSONL file.
+
+    Args:
+        path: The file; a missing file counts as empty.
+
+    Returns:
+        One dict per non-blank line. A line cut off by a crash is ignored.
+    """
+    if not path.is_file():
+        return []
+    rows = []
+    with path.open(encoding="utf-8") as lines:
+        for line in lines:
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return rows
+
+
+def _append_jsonl(path: Path, row: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(row, ensure_ascii=False) + "\n")

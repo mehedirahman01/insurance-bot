@@ -2,7 +2,7 @@
 
 import pytest
 
-from insurance_bot.extract.html_text import clean_title, extract_page
+from insurance_bot.extract.html_text import clean_title, extract_page, normalize_space
 from insurance_bot.insurers import InsurerConfig, get_insurer
 
 GENERIC = InsurerConfig(
@@ -101,3 +101,7 @@ def test_clean_title(raw, expected):
 )
 def test_umlauts_survive_common_encodings(body, content_type):
     assert extract_page(body, GENERIC, content_type).text == "Gebühr für Zähne"
+
+
+def test_soft_hyphens_and_zero_width_spaces_do_not_split_words():
+    assert normalize_space("Kran\u00adken\u00adhaus\u200b und  Reha .") == "Krankenhaus und Reha."

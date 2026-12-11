@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from insurance_bot.chunk.passages import DEFAULT_MAX_CHARS, chunk_document
+from insurance_bot.insurers import INSURERS
 
 DEFAULT_DOCUMENTS = Path("data/extracted/documents.jsonl")
 DEFAULT_OUT = Path("data/chunks/passages.jsonl")
@@ -60,7 +61,9 @@ def chunk_documents(
         except (json.JSONDecodeError, ValueError, AttributeError) as error:
             report.invalid_records.append(f"line {number}: {error}")
             continue
-        passages = chunk_document(document, max_chars)
+        insurer = INSURERS.get(document["insurer_id"])
+        skip_headings = insurer.skip_headings if insurer else frozenset()
+        passages = chunk_document(document, max_chars, skip_headings)
         report.per_document.append((document.get("title") or document["source_url"], len(passages)))
         if not passages:
             report.no_passages.append(document["source_url"])

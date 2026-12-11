@@ -9,6 +9,13 @@ Run it from the project root:
 
     scrapy runspider src/insurance_bot/crawl/tk_fetch_spider.py \\
         -a urls_file=data/discovered.jsonl -O data/records.jsonl
+
+For a larger crawl, pass ``records_file`` instead of ``-O``. The spider then
+appends to that file, skips URLs that are already in it, and fetches the next
+``limit`` URLs each time it is run:
+
+    scrapy runspider src/insurance_bot/crawl/tk_fetch_spider.py \\
+        -a urls_file=data/discovered.jsonl -a records_file=data/records.jsonl -a limit=200
 """
 
 from collections import Counter
@@ -25,8 +32,10 @@ from twisted.python.failure import Failure
 from insurance_bot.crawl.sitemaps import is_in_scope
 from insurance_bot.crawl.storage import (
     RAW_ROOT,
+    CrawlLog,
     is_html,
     page_urls_from_jsonl,
+    requested_url,
     save_html_response,
 )
 from insurance_bot.crawl.tk_sitemap_spider import DEFAULT_LIMIT, parse_limit
@@ -91,6 +100,7 @@ class TkFetchSpider(scrapy.Spider):
         urls_file: str | None = None,
         limit: str | int = DEFAULT_LIMIT,
         raw_root: str | Path = RAW_ROOT,
+        records_file: str | None = None,
         *args,
         **kwargs,
     ):
@@ -106,7 +116,15 @@ class TkFetchSpider(scrapy.Spider):
         self.limit = parse_limit(limit)
         self.raw_root = Path(raw_root)
         with path.open(encoding="utf-8") as lines:
-            self.page_urls = page_urls_from_jsonl(lines)[: self.limit]
+            page_urls = page_urls_from_jsonl(lines)
+        self.log = CrawlLog(Path(records_file)) if records_file else None
+        finished = self.log.finished_urls() if self.log else set()
+        # A redirect to one of these needs no second download.
+        self.known_pages = {*page_urls, *(self.log.saved_pages() if self.log else ())}
+        pending = [url for url in page_urls if url not in finished]
+        self.already_finished = len(page_urls) - len(pending)
+        self.page_urls = pending[: self.limit]
+        self.left_for_later = len(pending) - len(self.page_urls)
         self.saved: list[dict] = []
         self.skipped: list[tuple[str, str]] = []  # (url, reason)
         self.failed: list[tuple[str, str]] = []  # (url, reason)
@@ -125,7 +143,7 @@ class TkFetchSpider(scrapy.Spider):
         """
         for url in self.page_urls:
             if not is_in_scope(url, self.insurer.allowed_hosts):
-                self.skipped.append((url, "out_of_scope"))
+                self._skip(url, "out_of_scope")
                 continue
             self.requested.append(url)
             yield self._page_request(url, redirect_urls=[])
@@ -160,18 +178,20 @@ class TkFetchSpider(scrapy.Spider):
             yield from self._follow_redirect(response)
             return
         if not is_in_scope(response.url, self.insurer.allowed_hosts):
-            self.skipped.append((response.url, "out_of_scope_redirect"))
+            self._skip(requested_url(response), "out_of_scope_redirect")
             return
         content_type = response.headers.get("Content-Type", b"").decode("latin-1")
         if not is_html(content_type):
-            self.skipped.append((response.url, f"not_html ({content_type or 'no Content-Type'})"))
+            self._skip(requested_url(response), f"not_html ({content_type or 'no Content-Type'})")
             return
         try:
             record = save_html_response(response, self.insurer.insurer_id, self.raw_root)
         except OSError as error:
-            self.failed.append((response.url, f"save_error: {error}"))
+            self._fail(requested_url(response), f"save_error: {error}")
             return
         self.saved.append(record)
+        if self.log:
+            self.log.add_saved(record)
         yield record
 
     def _follow_redirect(self, response: Response) -> Iterator[scrapy.Request]:
@@ -180,30 +200,47 @@ class TkFetchSpider(scrapy.Spider):
         source = chain[0]
         location = response.headers.get("Location", b"").decode("latin-1")
         if not location:
-            self.failed.append((source, f"http_{response.status}_without_location"))
+            self._fail(source, f"http_{response.status}_without_location")
         elif len(chain) > MAX_REDIRECTS:
-            self.failed.append((source, "too_many_redirects"))
+            self._fail(source, "too_many_redirects")
         else:
             target = urljoin(response.url, location)
-            if is_in_scope(target, self.insurer.allowed_hosts):
+            if target in self.known_pages:
+                self._skip(source, f"redirects_to_known_page -> {target}")
+            elif is_in_scope(target, self.insurer.allowed_hosts):
+                self.known_pages.add(target)
                 yield self._page_request(target, redirect_urls=chain)
             else:
-                self.skipped.append((source, f"out_of_scope_redirect -> {target}"))
+                self._skip(source, f"out_of_scope_redirect -> {target}")
 
     def on_error(self, failure: Failure) -> None:
         """Records why a request was skipped or failed (the errback)."""
         outcome, reason = classify_failure(failure)
         url = (failure.request.meta.get("redirect_urls") or [failure.request.url])[0]
-        (self.skipped if outcome == "skipped" else self.failed).append((url, reason))
+        (self._skip if outcome == "skipped" else self._fail)(url, reason)
+
+    def _skip(self, url: str, reason: str) -> None:
+        """Records a request we chose not to make or keep."""
+        self.skipped.append((url, reason))
+        if self.log:
+            self.log.add_problem(url, "skipped", reason)
+
+    def _fail(self, url: str, reason: str) -> None:
+        """Records a request that went wrong; a resumed crawl tries it again."""
+        self.failed.append((url, reason))
+        if self.log:
+            self.log.add_problem(url, "failed", reason)
 
     def closed(self, reason: str) -> None:
         """Prints a saved / skipped / failed report."""
         accounted = {r["source_url"] for r in self.saved} | {u for u, _ in self.skipped + self.failed}
         for url in self.requested:
             if url not in accounted:  # safety net: Scrapy dropped it without telling us
-                self.failed.append((url, "no_response (run with -L INFO to see why)"))
+                self._fail(url, "no_response (run with -L INFO to see why)")
         insurer = self.insurer.insurer_id.upper()
         print(f"\n{insurer} fetch: {len(self.page_urls)} URL(s) requested (limit {self.limit})")
+        if self.log:
+            print(f"Already finished: {self.already_finished}. Left for the next run: {self.left_for_later}")
         print(f"Saved:   {len(self.saved)}")
         for record in self.saved:
             print(f"  {record['source_url']} -> {record['raw_path']}")

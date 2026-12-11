@@ -13,37 +13,41 @@ no insurance advice.
 | Stage | Status |
 |---|---|
 | Sitemap discovery from robots.txt, path prefix filter | done |
-| Bounded, polite HTML fetch with redirect scope checks | done (HTML only, 5-page sample) |
+| Resumable, polite HTML crawl of member pages, with a coverage report | done (TK, HTML only) |
 | Offline extraction of title and structured text | done |
 | Heading-aware chunking with stable IDs and content hashes | done |
 | PostgreSQL index, German keyword search, insurer filter | done |
 | Multilingual vector search (pgvector + E5) | done |
 | Bilingual retrieval benchmark (5 EN/DE questions) + notebook | done |
-| Claude rewrite of English questions into German queries | done (used by the benchmark and `ask`) |
-| `ask` command: language detection, cited answers (Claude + Pydantic) | done (TK) |
-| PDFs, resumable crawl state, per-insurer status report | later |
-| Hybrid ranking | later |
+| Hybrid search (keyword + vector) | done, used by `ask` |
+| Claude turns questions into German search queries | done (`ask`; the benchmark has its own version) |
+| `ask` command: short cited answers, follow-up questions (Claude + Pydantic) | done (TK) |
+| Answer-quality evaluation (20 cases, manual review) | done (TK) |
+| PDFs, TK's English pages | later |
 | Other two insurers, Langfuse tracing, Airflow scheduling | later |
 
 ## Architecture and data flow
 
 ```
-robots.txt -> sitemaps --(tk_sitemap_spider)--> data/discovered.jsonl
-   --(tk_fetch_spider)--> data/raw/tk/*.html + data/records.jsonl
+robots.txt -> sitemaps --(tk_sitemap_spider)--> data/sitemap_urls.jsonl
+   --(crawl select)--> data/discovered.jsonl (member pages only)
+   --(tk_fetch_spider, in batches)--> data/raw/tk/*.html + data/records.jsonl
    --(extract.cli)--> data/extracted/documents.jsonl
    --(chunk.cli)--> data/chunks/passages.jsonl
    --(index load)--> PostgreSQL passages (German tsvector)
    --(index embed)--> PostgreSQL passage_embeddings (pgvector, E5)
    --(index search / eval.retrieval)--> ranked passages, data/eval/*.json
-   --(ask)--> detect EN/DE -> German search query -> top 5 passages -> cited answer
+   --(ask)--> detect EN/DE -> German search queries -> hybrid search -> cited answer
+   --(eval.answers)--> data/eval/answers/*.json + manual review -> report
    --(notebooks/)--> comparison of benchmark runs
 ```
 
 Each stage reads the previous stage's file, so you can re-run and inspect stages one at a
 time. Everything under `data/` is generated locally and never committed. Details are in
 `docs/`: [data model](docs/data-model.md), [design decisions](docs/design-decisions.md),
-[crawl scope and coverage](docs/crawl-scope.md), and the
-[retrieval benchmark](docs/retrieval-benchmark.md).
+[crawl scope and coverage](docs/crawl-scope.md), the
+[retrieval benchmark](docs/retrieval-benchmark.md), and the
+[answer-quality evaluation](docs/answer-evaluation.md).
 
 ## Prerequisites
 
@@ -84,17 +88,20 @@ cp .env.example .env                   # then edit POSTGRES_PASSWORD and DATABAS
 docker compose up -d
 docker compose ps                      # wait for (healthy)
 
-# 3. Get a small TK sample locally (5 pages, robots.txt obeyed, 2 s between requests)
-scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py \
-  -a prefix=/techniker/pflegeversicherung -a limit=5 -O data/discovered.jsonl
+# 3. Choose TK's member pages and crawl them (robots.txt obeyed, 2 s between requests).
+#    Each fetch run continues where the last one stopped. All 1,505 pages take about an hour.
+scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py -a limit=100000 -O data/sitemap_urls.jsonl
+python -m insurance_bot.crawl select --insurer tk
 scrapy runspider src/insurance_bot/crawl/tk_fetch_spider.py \
-  -a urls_file=data/discovered.jsonl -a limit=5 -O data/records.jsonl
+  -a urls_file=data/discovered.jsonl -a records_file=data/records.jsonl -a limit=250
+# repeat the last command until it reports 0 left for the next run
 
 # 4. Extract, chunk, index and embed
 python -m insurance_bot.extract.cli
 python -m insurance_bot.chunk.cli
 python -m insurance_bot.index load
-python -m insurance_bot.index embed    # first run downloads the E5 model
+python -m insurance_bot.index embed    # first run downloads the E5 model, about 3 minutes
+python -m insurance_bot.crawl status   # discovered, indexed, skipped, failed, pending
 
 # 5. Search (German keyword search, then multilingual vector search)
 python -m insurance_bot.index search "nahe Angehörige Pflegezeit" --insurer tk --limit 5
@@ -108,8 +115,9 @@ python -m insurance_bot.ask "Who counts as a close relative for care leave?" --i
 python -m insurance_bot.eval.retrieval benchmarks/tk_bilingual_retrieval.json --skip-rewrite
 ```
 
-`-O` overwrites its output file. TK's sitemaps change over time, so a new crawl may find
-different pages than the sample used for the benchmark. If an expected benchmark passage
+Use `-O` only where shown, because it overwrites its output file. For a quick try, stop after one
+batch: the bot then knows the long-term care pages and part of the sick pay section. TK's site changes
+over time, so a new crawl may find different pages. If an expected benchmark passage
 is missing, the benchmark stops and names the case. The benchmark's five pages are listed
 by URL in `benchmarks/tk_bilingual_retrieval.json`.
 
@@ -124,20 +132,37 @@ python -m insurance_bot.ask "Wie lange dauert es nach dem Antrag, bis mein Pfleg
 python -m insurance_bot.ask "Pflegekurs Kosten" --insurer tk --lang de
 ```
 
-Output of the second command, from a live run on 2026-12-11 (wording varies between runs):
+Verified outputs from 2026-12-11. The wording varies between runs.
+
+A conditional answer (`"Zahlt die TK eine Zahnspange?"`):
 
 ```
-In der Regel dauert es nach dem Pflegeantrag höchstens 25 Arbeitstage (etwa 5 Wochen), bis Ihnen der Pflegegrad mitgeteilt wird. [1]
-Sie können notwendige Unterstützung, etwa durch einen Pflegedienst, schon vorher in Anspruch nehmen; Sie bezahlen den Pflegedienst zunächst selbst, und sobald der Pflegegrad feststeht, werden die Kosten rückwirkend übernommen. [1]
+Ja, die TK zahlt eine Zahnspange (kieferorthopädische Behandlung), wenn sie medizinisch notwendig ist, wobei es auf Ihr Alter zu Beginn der Behandlung ankommt. Bei Kindern und Jugendlichen unter 18 Jahren übernimmt die TK die Kosten, wenn die Kieferorthopädin oder der Kieferorthopäde mindestens den Schweregrad 3 (KIG 3) feststellt; Zusatzleistungen zahlen Sie selbst. Sind Sie zu Beginn der Behandlung älter als 18, zahlt die TK nur bei schweren Kieferanomalien, die zugleich eine kieferchirurgische Maßnahme erfordern. [1]
 
 Quellen:
-[1] Wie schnell wird der Pflegegrad festgestellt?
-    https://www.tk.de/techniker/pflegeversicherung/antrag-pflegeversicherung-pflegegrad-ermitteln_2001224
+[1] Kieferorthopädische Behandlung
+    https://www.tk.de/techniker/versicherung/tk-leistungen/zaehne/kieferorthopaedische-behandlung_2000876
 ```
 
-**Coverage:** only TK, and only 5 of its long-term care pages (38 passages): care leave,
-care courses, care advice, benefits for caregivers, and applying for a care level. Other
-questions, such as "Does TK cover dental implants?", get an "evidence not sufficient" reply.
+A question that needs a detail (`"How much will I pay TK each month?"`) ends with one follow-up
+question. In a terminal you can type the reply, and the bot answers again:
+
+```
+Are you insured with TK as an employee, self-employed person, pensioner, or something else?
+```
+
+A question the index can't answer (`"Does TK pay for laser eye surgery?"`):
+
+```
+The indexed TK pages don't contain enough evidence to answer this question.
+The passages do not say whether TK covers laser eye surgery; they only mention outpatient eye operations in general and subsidies for glasses and contact lenses.
+```
+
+**Coverage:** only TK, 1,366 public member pages (5,893 passages) on benefits and treatment,
+copayments and reimbursements, membership, family insurance and contributions, the insurance card,
+sick leave and sick pay, dental, pregnancy and children, treatment abroad, prevention, online
+services and long-term care. PDFs, TK's English pages and TK's health encyclopedia are not included.
+See [docs/crawl-scope.md](docs/crawl-scope.md).
 
 How it works:
 
@@ -145,20 +170,23 @@ How it works:
    API call. Very short, mixed or other-language questions are not guessed: the command
    asks for `--lang en` or `--lang de`. `--lang` always skips detection. Languages close to
    German, such as Dutch, can occasionally be mistaken for it.
-2. **Search.** An English question is first rewritten by Claude Haiku into a German search
-   query. A German question is searched as it is. E5 vector search returns the insurer's
-   top 5 passages.
-3. **Answer.** Claude answers the original question from those passages only. Every statement
-   must cite a supplied passage, or the answer is rejected. Headings and URLs come
-   from the database, not from the model. This proves that a source exists, not that it
-   supports the sentence, so check the source before relying on an answer.
+2. **Search.** Claude Haiku writes a German question and a few official keywords, because
+   members say "Zahnspange" where TK writes "Kieferorthopädie". A German question is also searched in
+   its own words. Each query runs a hybrid search: E5 vectors and German full text, combined.
+   The bot keeps the 12 best passages. If three or more come from one page, it reads the rest of
+   that page too.
+3. **Answer.** Claude answers the original question from those passages only, or asks one
+   follow-up question, or says the evidence is not sufficient. Every sentence must cite a supplied
+   passage, or the answer is rejected. Titles and URLs come from the database, not from
+   the model. This proves that a source exists, not that it supports the sentence, so check the
+   source before relying on an answer.
 
 Options: `--verbose` shows the search query and retrieved passages on stderr.
 `--answer-model` (default `claude-opus-5-5`) and `--rewrite-model` (default
 `claude-haiku-5-5`) change the Claude models. Your question and the retrieved passages are sent
 to the Anthropic API. The same command is installed as `insurance-bot-ask`.
 
-Exit codes: `0` answer or insufficient evidence, `1` a stage failed (the message starts with
+Exit codes: `0` answer, follow-up question or insufficient evidence, `1` a stage failed (the message starts with
 `Database`, `Embedding`, `Query rewrite`, `Claude API` or `Answer validation error`), `2` the
 question, insurer or language needs fixing.
 
@@ -174,7 +202,7 @@ python -m insurance_bot.index compare \
   --insurer tk --heading "Wer sind nahe Angehörige?" --top 5
 ```
 
-Expected output with the 5-page sample (38 passages):
+Output with an early 5-page sample (38 passages). With the full index the ranks differ:
 
 ```
 Rank of "Wer sind nahe Angehörige?" in the top 5 (tk):
@@ -237,6 +265,12 @@ Check that every record points at a real file:
 ```bash
 python -c "import json, pathlib; [print(r['raw_path'], pathlib.Path(r['raw_path']).is_file()) for r in map(json.loads, open('data/records.jsonl'))]"
 ```
+
+Resumable crawl: with `-a records_file=data/records.jsonl` instead of `-O`, saved pages are
+appended to that file, and skipped or failed ones to `data/records-problems.jsonl`. Pages that are
+already finished are not requested again, and a failed page is tried up to three times. Delete both
+files to fetch everything again. `python -m insurance_bot.crawl status --list "fetch failed"` lists
+the affected URLs.
 
 ### Extract text from saved pages (offline)
 
@@ -361,7 +395,7 @@ Embeddings go into `passage_embeddings` with the `model_id` and the passage's `c
 - Deleted passages lose their embeddings automatically.
 
 `search --mode keyword` (the default) is the unchanged German full-text search, kept as a
-baseline. To see where one passage ranks in both modes:
+baseline. `--mode hybrid` combines both, as `ask` does. To see where one passage ranks in both modes:
 
 ```bash
 python -m insurance_bot.index compare \
@@ -425,6 +459,18 @@ questions only. Clear its outputs before committing:
 jupyter nbconvert --clear-output --inplace notebooks/retrieval_benchmark_runs.ipynb
 ```
 
+## Answer-quality evaluation
+
+```bash
+python -m insurance_bot.eval.answers check     # free: are the expected passages still indexed?
+python -m insurance_bot.eval.answers run       # paid Claude calls: 26 answers, 26 query rewrites
+python -m insurance_bot.eval.answers report data/eval/answers/<run>.json
+```
+
+This runs 26 questions through the same pipeline as `ask` and saves the answers with a blank
+review file. Score the review file by hand, then `report` builds a per-question table. Rubric
+and results are in [docs/answer-evaluation.md](docs/answer-evaluation.md).
+
 ## Tests
 
 ```bash
@@ -457,7 +503,9 @@ src/insurance_bot/
   insurers.py              per-insurer settings (hosts, robots.txt, extraction rules)
   config.py                .env loading, DATABASE_URL, hiding secrets in errors
   crawl/sitemaps.py        pure robots.txt, sitemap XML and path-prefix helpers
-  crawl/storage.py         save raw HTML, build metadata records, read discovery files
+  crawl/scope.py           choose member pages by URL rules
+  crawl/__main__.py        crawl command: select / status
+  crawl/storage.py         resumable crawl log, save raw HTML, build metadata records, read discovery files
   crawl/tk_sitemap_spider.py  sitemap discovery (optional prefix filter)
   crawl/tk_fetch_spider.py    bounded download of discovered pages
   crawl/tk_page_spider.py  fetch one page, save raw HTML + JSON record
@@ -469,16 +517,19 @@ src/insurance_bot/
   index/db.py              PostgreSQL schema, safe re-indexing, German keyword search
   index/embeddings.py      E5 model wrapper and input formats
   index/vectors.py         pgvector storage, freshness checks, vector search
+  index/hybrid.py          keyword + vector search combined
   index/__main__.py        index command: load / embed / search / compare
   ask/language.py          local English/German detection
+  ask/queries.py           question -> German search queries
   ask/answer.py            answer request, Pydantic schema, citation checks, output
   ask/pipeline.py          question -> search query -> passages -> cited answer
   ask/errors.py            errors labelled by stage
   ask/__main__.py          ask command
   eval/retrieval.py        bilingual retrieval benchmark
   eval/rewrite.py          Claude rewrite of English questions into German queries
+  eval/answers.py          answer-quality evaluation of the ask command
   eval/compare_runs.py     pure helpers to compare saved benchmark runs
-benchmarks/                benchmark questions and expected passages (no TK text)
+benchmarks/                benchmark questions, expected passages and facts (no TK text)
 docs/                      data model, design decisions, crawl scope, benchmark
 notebooks/                 Jupyter analysis of saved benchmark runs
 tests/                     pytest tests with synthetic fixtures

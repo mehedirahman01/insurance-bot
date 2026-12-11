@@ -18,10 +18,12 @@ from insurance_bot.ask.answer import DEFAULT_ANSWER_MODEL, make_claude_answerer,
 from insurance_bot.ask.errors import AskError, describe_api_error
 from insurance_bot.ask.language import LANGUAGES, detect_language
 from insurance_bot.ask.pipeline import AskResult, Searcher, answer_question
+from insurance_bot.ask.queries import QUERY_INSTRUCTIONS, SearchQueries, clean_queries
 from insurance_bot.config import database_url, load_env_file, redact_secrets
 from insurance_bot.eval.rewrite import DEFAULT_REWRITE_MODEL, make_claude_rewriter
 from insurance_bot.index import db
 from insurance_bot.index.__main__ import make_embedder, search_rows
+from insurance_bot.index.hybrid import read_pages
 from insurance_bot.index.embeddings import DEFAULT_MODEL_ID, Embedder
 from insurance_bot.insurers import INSURERS
 
@@ -92,7 +94,7 @@ class _LabelledEmbedder:
 
 
 def make_searcher(conn: psycopg.Connection, embedder: Embedder) -> Searcher:
-    """Creates the vector search step.
+    """Creates the hybrid search step.
 
     Args:
         conn: An open connection.
@@ -106,7 +108,7 @@ def make_searcher(conn: psycopg.Connection, embedder: Embedder) -> Searcher:
 
     def search(query: str, insurer_id: str, limit: int) -> list[dict]:
         try:
-            rows, detail = search_rows(conn, query, insurer_id, limit, "vector", labelled)
+            rows, detail = search_rows(conn, query, insurer_id, limit, "hybrid", labelled)
         except psycopg.errors.UndefinedTable as error:
             raise AskError(AskError.DATABASE, "The index is empty. Run: python -m "
                            "insurance_bot.index load, then embed.") from error
@@ -120,19 +122,22 @@ def make_searcher(conn: psycopg.Connection, embedder: Embedder) -> Searcher:
     return search
 
 
-def make_query_rewriter(client, model: str) -> Callable[[str], str]:
-    """Wraps the existing English-to-German rewriter with labelled errors.
+def make_query_rewriter(client, model: str) -> Callable[[str], list[str]]:
+    """Creates the step that writes the German search queries.
 
     Args:
         client: An Anthropic client.
         model: Claude model ID.
 
     Returns:
-        A function from English question to German query.
+        A function from question to German queries. It raises ``AskError``
+        if the call fails.
     """
-    rewriter = make_claude_rewriter(model, client=client)
+    rewriter = make_claude_rewriter(model, client=client, instructions=QUERY_INSTRUCTIONS,
+                                    schema=SearchQueries.model_json_schema(),
+                                    clean=clean_queries)
 
-    def rewrite(question: str) -> str:
+    def rewrite(question: str) -> list[str]:
         try:
             return rewriter(question)
         except (RuntimeError, ValueError) as error:
@@ -141,6 +146,41 @@ def make_query_rewriter(client, model: str) -> Callable[[str], str]:
             raise AskError(AskError.REWRITE, message) from error
 
     return rewrite
+
+
+def make_ask(conn: psycopg.Connection, client, embedder: Embedder, *, rewrite_model: str,
+             answer_model: str) -> Callable[[str, str, str], AskResult]:
+    """Connects the ask pipeline to the database and Claude.
+
+    The evaluation runner uses this too, so it measures the same pipeline.
+
+    Args:
+        conn: An open connection.
+        client: An Anthropic client.
+        embedder: The model that embedded the passages.
+        rewrite_model: Claude model ID for the German search query.
+        answer_model: Claude model ID for the answer.
+
+    Returns:
+        A function from question, insurer and language to the result. It
+        raises ``AskError`` if a stage fails.
+    """
+    rewrite = make_query_rewriter(client, rewrite_model)
+    search = make_searcher(conn, embedder)
+    answer = make_claude_answerer(client, answer_model)
+
+    def read(urls: list[str], insurer_id: str) -> list[dict]:
+        try:
+            return read_pages(conn, urls, insurer_id)
+        except psycopg.Error as error:
+            raise AskError(AskError.DATABASE, str(error)) from error
+
+    def ask(question: str, insurer_id: str, language: str) -> AskResult:
+        return answer_question(question, insurer_id, language,
+                               rewrite=rewrite, search=search, answer=answer,
+                               read_pages=read)
+
+    return ask
 
 
 def insurer_problem(insurer_id: str | None) -> str | None:
@@ -172,6 +212,28 @@ def format_details(result: AskResult, language: str) -> str:
     lines = [f"Language: {language}", f"Search query: {result.search_query}", "Retrieved:"]
     lines += [f"  {p.citation_id}  {p.score:.3f}  {p.chunk_id}  {p.heading}" for p in result.passages]
     return "\n".join(lines)
+
+
+def show(result: AskResult, language: str, args: argparse.Namespace) -> None:
+    """Prints one result, with retrieval details on stderr if ``--verbose`` was given."""
+    if args.verbose:
+        print(format_details(result, language) + "\n", file=sys.stderr)
+    print(render_answer(result.statements, result.unresolved, language, args.insurer.upper(),
+                        result.follow_up))
+
+
+def read_reply(language: str) -> str:
+    """Lets the user answer a follow-up question; returns an empty string if they skip it."""
+    prompt = "\nYour reply (Enter to skip): " if language == "en" else "\nIhre Antwort (Enter zum Überspringen): "
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return ""
+
+
+def add_reply(question: str, follow_up: str, reply: str) -> str:
+    """Combines a question with the reply to its follow-up, so it can be asked again."""
+    return f"{question}\n{follow_up}\n{reply}"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -238,20 +300,19 @@ def main(argv: list[str] | None = None, *, embedder_factory=make_embedder,
     load_env_file()
     try:
         with closing(connect()) as conn:
-            client = client_factory()
-            result = answer_question(
-                question, args.insurer, language,
-                rewrite=make_query_rewriter(client, args.rewrite_model),
-                search=make_searcher(conn, embedder_factory(args.model)),
-                answer=make_claude_answerer(client, args.answer_model),
-            )
+            ask = make_ask(conn, client_factory(), embedder_factory(args.model),
+                           rewrite_model=args.rewrite_model, answer_model=args.answer_model)
+            result = ask(question, args.insurer, language)
+            show(result, language, args)
+            if result.follow_up and sys.stdin.isatty():
+                reply = read_reply(language)
+                if reply:
+                    combined = add_reply(question, result.follow_up, reply)
+                    show(ask(combined, args.insurer, language), language, args)
     except AskError as error:
         print(redact_secrets(str(error)), file=sys.stderr)
         return EXIT_FAILED
 
-    if args.verbose:
-        print(format_details(result, language) + "\n", file=sys.stderr)
-    print(render_answer(result.statements, result.unresolved, language, args.insurer.upper()))
     return EXIT_OK
 
 

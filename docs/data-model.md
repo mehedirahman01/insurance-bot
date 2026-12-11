@@ -5,17 +5,22 @@ Each pipeline stage reads the previous stage's file and writes its own. Everythi
 
 | Stage | Command | Output | One record per |
 |---|---|---|---|
-| Discovery | `tk_sitemap_spider.py -O data/discovered.jsonl` | `data/discovered.jsonl` | page URL found in a sitemap |
-| Fetch | `tk_fetch_spider.py -O data/records.jsonl` | `data/raw/tk/<hash>.html` + `data/records.jsonl` | saved HTML page |
+| Discovery | `tk_sitemap_spider.py -O data/sitemap_urls.jsonl` | `data/sitemap_urls.jsonl` | page URL found in a sitemap |
+| Select | `python -m insurance_bot.crawl select` | `data/discovered.jsonl` | page URL to crawl |
+| Fetch | `tk_fetch_spider.py -a records_file=data/records.jsonl` | `data/raw/tk/<hash>.html` + `data/records.jsonl` | saved HTML page |
 | Extract | `python -m insurance_bot.extract.cli` | `data/extracted/documents.jsonl` | page with usable text |
 | Chunk | `python -m insurance_bot.chunk.cli` | `data/chunks/passages.jsonl` | passage |
 | Index | `python -m insurance_bot.index load` | PostgreSQL table `passages` | passage |
 | Embed | `python -m insurance_bot.index embed` | PostgreSQL table `passage_embeddings` | passage and model |
 | Benchmark | `python -m insurance_bot.eval.retrieval ...` | `data/eval/<name>-<UTC time>.json` | benchmark run |
+| Answer evaluation | `python -m insurance_bot.eval.answers run` | `data/eval/answers/<name>-<UTC time>.json` + `-review.json` | question asked |
 
 ## Files
 
-- **discovered.jsonl**: `insurer_id`, `page_url`, `sitemap_url`.
+- **sitemap_urls.jsonl**: `insurer_id`, `page_url`, `sitemap_url`.
+- **discovered.jsonl**: `insurer_id`, `page_url`, `section`.
+- **records-problems.jsonl**: skipped and failed requests, with `url`, `outcome` and `reason`. Together
+  with `records.jsonl` it is the crawl log that a resumed crawl reads. Both are append-only.
 - **records.jsonl**: `insurer_id`, `source_url` (requested), `final_url` (after redirects),
   `http_status`, `content_type`, `raw_path`. Raw files are named by
   `sha256(final_url)[:16]`, so re-fetching a page overwrites its old copy.

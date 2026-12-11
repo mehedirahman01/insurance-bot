@@ -182,3 +182,62 @@ def test_summarize_reasons_counts_by_first_word():
     outcomes = [("u1", "http_404"), ("u2", "http_404"), ("u3", "out_of_scope_redirect -> https://x")]
     assert summarize_reasons(outcomes) == "{'http_404': 2, 'out_of_scope_redirect': 1}"
     assert summarize_reasons([]) == ""
+
+
+# Resumable crawls
+
+@pytest.fixture
+def resumable(discovered_file, tmp_path):
+    """Builds a spider that keeps its progress in tmp_path, as a fresh process would."""
+    path, urls = discovered_file
+
+    def make(limit="2"):
+        return TkFetchSpider(urls_file=str(path), limit=limit, raw_root=tmp_path / "raw",
+                             records_file=str(tmp_path / "records.jsonl"))
+
+    return make, urls
+
+
+def test_each_run_fetches_the_next_unfinished_pages(resumable):
+    make, urls = resumable
+    first = make()
+    for request in first.page_requests():
+        list(first.parse_page(html_response(request.url)))
+
+    second = make()
+    assert [r.url for r in second.page_requests()] == urls[2:4]
+    assert second.already_finished == 2 and second.left_for_later == len(urls) - 4
+
+
+def test_failures_are_retried_in_later_runs_but_not_forever(resumable):
+    make, urls = resumable
+    for _ in range(3):
+        spider = make(limit="1")
+        assert [r.url for r in spider.page_requests()] == urls[:1]
+        spider.on_error(_failure(TimeoutError(), url=urls[0]))
+
+    assert [r.url for r in make(limit="1").page_requests()] == urls[1:2]
+
+
+def test_skipped_pages_are_not_requested_again(resumable):
+    make, urls = resumable
+    list(make().parse_page(html_response(urls[0], b"%PDF", "application/pdf")))
+    assert urls[0] not in [r.url for r in make(limit="10").page_requests()]
+
+
+def test_redirect_to_a_listed_or_saved_page_is_not_downloaded_twice(resumable):
+    make, urls = resumable
+    spider = make()
+    [follow] = spider.parse_page(redirect_response("https://www.tk.de/techniker/old", "/techniker/elsewhere"))
+    list(spider.parse_page(html_response(follow.url, meta=follow.meta)))
+
+    later = make()
+    for target in (urls[1], follow.url):
+        assert list(later.parse_page(redirect_response("https://www.tk.de/techniker/faq", target))) == []
+    assert [reason.split(" ")[0] for _, reason in later.skipped] == ["redirects_to_known_page"] * 2
+
+
+def test_a_half_written_record_is_ignored(resumable, tmp_path):
+    make, urls = resumable
+    (tmp_path / "records.jsonl").write_text('{"source_url": "https://www.tk')
+    assert [r.url for r in make().page_requests()] == urls[:2]

@@ -157,22 +157,29 @@ def section_texts(section: Section, max_chars: int = DEFAULT_MAX_CHARS) -> list[
     return texts
 
 
-def chunk_document(document: dict, max_chars: int = DEFAULT_MAX_CHARS) -> list[dict]:
+def chunk_document(document: dict, max_chars: int = DEFAULT_MAX_CHARS,
+                   skip_headings: frozenset[str] = frozenset()) -> list[dict]:
     """Splits one extracted document into passage records.
 
     Args:
         document: A record from ``documents.jsonl`` with ``insurer_id``,
             ``source_url``, ``final_url``, ``title`` and ``text``.
         max_chars: Soft size limit per passage.
+        skip_headings: Sections to leave out. The other passages keep the
+            positions and IDs they would have had.
 
     Returns:
         Passage dicts in document order.
     """
     final_url = document.get("final_url") or document["source_url"]
     passages = []
+    position = 0
     for section in split_sections(document["text"]):
         for text in section_texts(section, max_chars):
-            index = len(passages)
+            index = position
+            position += 1
+            if section.heading in skip_headings:
+                continue
             passages.append({
                 "chunk_id": make_chunk_id(document["insurer_id"], final_url, index),
                 "insurer_id": document["insurer_id"],

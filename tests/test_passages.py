@@ -117,3 +117,9 @@ def test_documents_without_body_give_no_passages(extracted_document, text):
 def test_text_before_first_heading_is_kept(extracted_document):
     [passage] = chunk_document({**extracted_document, "text": "Ohne Überschrift."})
     assert passage["heading"] == "" and passage["text"] == "Ohne Überschrift."
+
+
+def test_skipped_sections_leave_other_ids_unchanged(extracted_document):
+    everything = chunk_document(extracted_document)
+    kept = chunk_document(extracted_document, skip_headings=frozenset({"Wer hat Anspruch?"}))
+    assert kept == [p for p in everything if p["heading"] != "Wer hat Anspruch?"] != everything

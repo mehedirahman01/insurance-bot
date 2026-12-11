@@ -48,6 +48,8 @@ CONTAINER_TAGS = {
 }
 TABLE_ROW_TAGS = {"tr"}
 _SPACES = re.compile(r"\s+")
+# Soft hyphens and zero-width spaces are invisible but split words for search.
+_INVISIBLE = re.compile("[\u00ad\u200b]")
 
 
 @dataclass(frozen=True)
@@ -253,7 +255,7 @@ def inline_text(element: html.HtmlElement) -> str:
 
 
 def normalize_space(text: str) -> str:
-    """Collapses whitespace runs to single spaces and trims the ends.
+    """Collapses whitespace runs to single spaces and removes invisible characters.
 
     Args:
         text: Any text.
@@ -261,7 +263,7 @@ def normalize_space(text: str) -> str:
     Returns:
         The tidied text, with spaces before punctuation removed.
     """
-    text = _SPACES.sub(" ", text).strip()
+    text = _SPACES.sub(" ", _INVISIBLE.sub("", text)).strip()
     return re.sub(r" ([.,;:!?)])", r"\1", text)
 
 
