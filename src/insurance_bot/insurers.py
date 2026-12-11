@@ -40,6 +40,8 @@ class InsurerConfig:
             queries, because every page is about the insurer anyway.
         skip_headings: Sections whose passages are not indexed, such as boxes
             that only list links.
+        support_urls: Pages on how members reach the insurer. Read as evidence when
+            a question is about the member's own account.
         sections: Member-facing parts of the site to crawl, in crawl order.
             The first matching section names the page.
         skip_rules: Parts to leave out, checked before ``sections``.
@@ -53,6 +55,7 @@ class InsurerConfig:
     title_suffixes: tuple[str, ...] = ()
     names: tuple[str, ...] = ()
     skip_headings: frozenset[str] = frozenset()
+    support_urls: tuple[str, ...] = ()
     sections: tuple[PathRule, ...] = ()
     skip_rules: tuple[PathRule, ...] = ()
 
@@ -159,6 +162,12 @@ INSURERS: dict[str, InsurerConfig] = {
         ),
         title_suffixes=(" - Die Techniker", " | TK"),
         skip_headings=frozenset({"Schnellzugriff"}),
+        support_urls=(
+            f"https://www.tk.de{_TK}/versicherung/krankenkasse-anliegen-online-erledigen/"
+            "tk-app_2027886",  # see the progress of a request
+            f"https://www.tk.de{_TK}/versicherung/beitrag-zusatztarife/beitraege-beitragssaetze/"
+            "haeufige-fragen-zu-den-tk-beitraegen/bankverbindung-tk-2009018",  # telephone number
+        ),
         sections=TK_SECTIONS,
         skip_rules=TK_SKIP_RULES,
     ),

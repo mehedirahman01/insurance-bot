@@ -1,0 +1,14 @@
+# HTTPS with an automatic Let's Encrypt certificate, and a login for reviewers.
+# The values come from .env.production. Caddy writes no access log here.
+{$SITE_HOST} {
+	encode zstd gzip
+	basic_auth {
+		{$REVIEWER_USER} {$REVIEWER_HASH}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+	reverse_proxy app:8000
+}

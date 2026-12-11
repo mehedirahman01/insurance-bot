@@ -1,0 +1,16 @@
+# Cloud Build uploads only what the Dockerfile needs: never data/, .env files or the dump.
+*
+!Dockerfile
+!pyproject.toml
+!README.md
+!src/
+!src/**
+!deploy/
+deploy/*
+!deploy/constraints.txt
+!deploy/cloudrun/
+deploy/cloudrun/*
+!deploy/cloudrun/cloudbuild.yaml
+**/__pycache__
+**/.DS_Store
+*.egg-info/

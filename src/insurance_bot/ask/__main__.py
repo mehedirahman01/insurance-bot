@@ -13,40 +13,43 @@ from collections.abc import Callable
 from contextlib import closing
 
 import psycopg
+from pydantic import BaseModel
 
+from insurance_bot import llm
 from insurance_bot.ask.answer import DEFAULT_ANSWER_MODEL, make_claude_answerer, render_answer
 from insurance_bot.ask.errors import AskError, describe_api_error
 from insurance_bot.ask.language import LANGUAGES, detect_language
-from insurance_bot.ask.pipeline import AskResult, Searcher, answer_question
+from insurance_bot.ask.pipeline import AskResult, PageReader, Searcher, answer_question
 from insurance_bot.ask.queries import QUERY_INSTRUCTIONS, SearchQueries, clean_queries
 from insurance_bot.config import database_url, load_env_file, redact_secrets
 from insurance_bot.eval.rewrite import DEFAULT_REWRITE_MODEL, make_claude_rewriter
+from insurance_bot.eval.rewrite import MAX_TOKENS as REWRITE_TOKENS
 from insurance_bot.index import db
 from insurance_bot.index.__main__ import make_embedder, search_rows
 from insurance_bot.index.hybrid import read_pages
 from insurance_bot.index.embeddings import DEFAULT_MODEL_ID, Embedder
 from insurance_bot.insurers import INSURERS
 
-API_TIMEOUT_SECONDS = 120.0
+CALLS_PER_QUESTION = 2  # one rewrite, one answer
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
 
-def make_client():
-    """Creates the Anthropic client used for rewriting and answering.
+def make_client(command: str = "ask") -> llm.LimitedClient:
+    """Creates the Claude client used for rewriting and answering.
+
+    Args:
+        command: The command's name, for the usage log.
 
     Returns:
-        An ``anthropic.Anthropic`` client.
+        A client with a daily call limit (see ``llm.py``).
 
     Raises:
         AskError: If the SDK is missing or the client can't be created.
     """
     try:
-        import anthropic
-    except ImportError as error:
-        raise AskError(AskError.API, "The anthropic package is not installed. Run: "
-                       'python -m pip install -e ".[llm]"') from error
-    try:
-        return anthropic.Anthropic(timeout=API_TIMEOUT_SECONDS)
+        return llm.make_client(command)
+    except RuntimeError as error:
+        raise AskError(AskError.API, str(error)) from error
     except Exception as error:
         raise AskError(AskError.API, describe_api_error(error)) from error
 
@@ -93,12 +96,13 @@ class _LabelledEmbedder:
             raise AskError(AskError.EMBEDDING, f"Could not embed the search query: {error}") from error
 
 
-def make_searcher(conn: psycopg.Connection, embedder: Embedder) -> Searcher:
-    """Creates the hybrid search step.
+def make_searcher(conn: psycopg.Connection, embedder: Embedder, mode: str = "hybrid") -> Searcher:
+    """Creates the search step.
 
     Args:
         conn: An open connection.
         embedder: The model that embedded the passages.
+        mode: ``"hybrid"``, ``"vector"`` or ``"keyword"``.
 
     Returns:
         A function from query, insurer and limit to rows. It raises
@@ -108,7 +112,7 @@ def make_searcher(conn: psycopg.Connection, embedder: Embedder) -> Searcher:
 
     def search(query: str, insurer_id: str, limit: int) -> list[dict]:
         try:
-            rows, detail = search_rows(conn, query, insurer_id, limit, "hybrid", labelled)
+            rows, detail = search_rows(conn, query, insurer_id, limit, mode, labelled)
         except psycopg.errors.UndefinedTable as error:
             raise AskError(AskError.DATABASE, "The index is empty. Run: python -m "
                            "insurance_bot.index load, then embed.") from error
@@ -122,20 +126,26 @@ def make_searcher(conn: psycopg.Connection, embedder: Embedder) -> Searcher:
     return search
 
 
-def make_query_rewriter(client, model: str) -> Callable[[str], list[str]]:
+def make_query_rewriter(client, model: str, *, instructions: str = QUERY_INSTRUCTIONS,
+                        output: type[BaseModel] = SearchQueries, clean=clean_queries,
+                        max_tokens: int = REWRITE_TOKENS) -> Callable[[str], list[str]]:
     """Creates the step that writes the German search queries.
 
     Args:
         client: An Anthropic client.
         model: Claude model ID.
+        instructions: The system prompt.
+        output: The structured output Claude must return.
+        clean: Turns the output's JSON into the result.
+        max_tokens: Most output tokens, thinking included.
 
     Returns:
-        A function from question to German queries. It raises ``AskError``
-        if the call fails.
+        A function from question to what ``clean`` returns, by default German
+        queries. It raises ``AskError`` if the call fails.
     """
-    rewriter = make_claude_rewriter(model, client=client, instructions=QUERY_INSTRUCTIONS,
-                                    schema=SearchQueries.model_json_schema(),
-                                    clean=clean_queries)
+    rewriter = make_claude_rewriter(model, client=client, instructions=instructions,
+                                    schema=output.model_json_schema(), clean=clean,
+                                    max_tokens=max_tokens)
 
     def rewrite(question: str) -> list[str]:
         try:
@@ -146,6 +156,26 @@ def make_query_rewriter(client, model: str) -> Callable[[str], list[str]]:
             raise AskError(AskError.REWRITE, message) from error
 
     return rewrite
+
+
+def require_budget(client) -> None:
+    """Refuses a question whose two calls don't both fit, so no rewrite is paid for in vain."""
+    try:
+        llm.require_calls(client, CALLS_PER_QUESTION)
+    except llm.CallLimitError as error:
+        raise AskError(AskError.API, str(error)) from error
+
+
+def make_page_reader(conn: psycopg.Connection) -> PageReader:
+    """Creates the step that reads whole pages; its failures become ``AskError``."""
+
+    def read(urls: list[str], insurer_id: str) -> list[dict]:
+        try:
+            return read_pages(conn, urls, insurer_id)
+        except psycopg.Error as error:
+            raise AskError(AskError.DATABASE, str(error)) from error
+
+    return read
 
 
 def make_ask(conn: psycopg.Connection, client, embedder: Embedder, *, rewrite_model: str,
@@ -165,17 +195,14 @@ def make_ask(conn: psycopg.Connection, client, embedder: Embedder, *, rewrite_mo
         A function from question, insurer and language to the result. It
         raises ``AskError`` if a stage fails.
     """
-    rewrite = make_query_rewriter(client, rewrite_model)
+    rewrite = make_query_rewriter(llm.for_purpose(client, "rewrite"), rewrite_model)
     search = make_searcher(conn, embedder)
     answer = make_claude_answerer(client, answer_model)
 
-    def read(urls: list[str], insurer_id: str) -> list[dict]:
-        try:
-            return read_pages(conn, urls, insurer_id)
-        except psycopg.Error as error:
-            raise AskError(AskError.DATABASE, str(error)) from error
+    read = make_page_reader(conn)
 
     def ask(question: str, insurer_id: str, language: str) -> AskResult:
+        require_budget(client)
         return answer_question(question, insurer_id, language,
                                rewrite=rewrite, search=search, answer=answer,
                                read_pages=read)

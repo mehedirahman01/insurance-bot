@@ -84,3 +84,55 @@ def detect_language(question: str) -> str | None:
     if hits[best] < MIN_LEAD * hits[runner_up]:
         return None
     return best
+
+
+def browser_language(tag: str) -> str:
+    """Turns a browser's language setting into a supported language.
+
+    Args:
+        tag: A language tag, e.g. ``"de-AT"``.
+
+    Returns:
+        ``"en"`` or ``"de"``; English for anything else.
+    """
+    primary = tag.lower().replace("_", "-").split("-")[0]
+    return primary if primary in LANGUAGES else "en"
+
+
+def hint_language(text: str) -> str | None:
+    """Guesses the language of a very short text from a single function word.
+
+    Weaker than ``detect_language``, so use it only when nothing better is known.
+
+    Args:
+        text: For example ``"Meine Karte?"``.
+
+    Returns:
+        ``"en"``, ``"de"`` or None.
+    """
+    words = words_of(text)
+    if any(word in OTHER_WORDS for word in words):
+        return None
+    found = {language for language, known in (("en", ENGLISH_WORDS), ("de", GERMAN_WORDS))
+             if any(word in known for word in words)}
+    return found.pop() if len(found) == 1 else None
+
+
+def chat_language(message: str, last: str | None, browser: str) -> tuple[str, bool]:
+    """Chooses the language of a chat reply. Never needs to ask.
+
+    Args:
+        message: The member's message.
+        last: The last language that was detected for certain in this chat.
+        browser: The browser's language setting.
+
+    Returns:
+        ``(language, certain)``. Only a certain language is remembered for later messages.
+    """
+    detected = detect_language(message)
+    if detected:
+        return detected, True
+    if last in LANGUAGES:
+        return last, False
+    hint = hint_language(message)
+    return (hint, True) if hint else (browser_language(browser), False)

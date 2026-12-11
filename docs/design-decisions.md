@@ -55,3 +55,35 @@ Short notes on choices that are not obvious from the code.
   three situations matter, such as child or adult, the bot answers each instead of asking.
 - **No source text in Git.** Raw HTML, extracted text, passages and results stay in
   `data/`. Benchmarks reference passages by heading and URL only.
+- **One door to the paid API.** Every Claude call goes through `llm.py`, so the daily limit, the
+  output limit and the no-retry rule can't be bypassed by another command. A call is booked in
+  SQLite before it is made. If the log can't be written, the call is refused.
+- **Only exact repeats are dropped.** A passage is left out only if its full wording is inside another
+  passage. Similar ones stay, because pages for two care levels differ only in their amounts. Headings
+  of a dropped copy are sent along, since they can say whom a rule applies to. On 26 saved
+  evaluation questions this removes about 2% of the evidence text, so the cheaper model saves far more.
+- **The chat page has no web framework.** It is a small WSGI app: on the Mac on Python's built-in server
+  (this computer only), on a server on Waitress behind Caddy. It checks the `Host` and `Origin` headers so
+  that other websites can't use it to spend credit.
+- **Live answers are a start option, not a setting.** `--live` must be typed at each start, so paid
+  calls can't stay on by accident. The page can't choose the model.
+- **Chat context goes to the cheap call only.** The first Haiku call, which writes the search queries
+  anyway, also sees the last three turns and returns one complete question, plus whether it continues the
+  chat. Search and the answer only see that question, so an old topic can't leak into a new one, and the
+  larger answer call doesn't pay for the history. The browser keeps the chat; the server stores none.
+- **Small talk and language are decided locally.** Greetings, thanks and "What can you do?" are matched
+  against a phrase list only when the message contains nothing else, so "Hi, does TK pay for braces?"
+  is still answered. Short follow-ups keep the chat's last certain language; a first message that can't
+  be told apart uses the browser's language, else English. The bot never asks which language you mean.
+- **Account questions get a channel, not a guess.** When the first call marks a question as about the
+  member's own records, TK's contact pages are added to the evidence and the page says that the bot
+  can't see accounts. The model is told never to guess the state of a case.
+- **A separate budget for the hosted chat.** Its own SQLite log and limit (50 calls a day), so reviewers
+  can't use up the budget of `ask` or the evaluation, and the other way round. Answers are serialized
+  on the server, so two at once can't both pass the check for the last two calls.
+- **Caddy and one shared login for hosting.** Caddy gets the HTTPS certificate by itself and checks the
+  reviewer login before any request reaches the app. The database has no published port.
+- **Cloud Run and Neon for the portfolio demo.** Both scale to zero, so an idle demo costs nothing.
+  The E5 model is inside the image, so a cold start downloads nothing. Without Caddy the app checks
+  the reviewer login itself, and it refuses to start without one. The daily budget moves from a file
+  to PostgreSQL, because containers on Cloud Run come and go.

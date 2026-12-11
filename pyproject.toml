@@ -21,6 +21,8 @@ insurance-bot-extract = "insurance_bot.extract.cli:main"
 insurance-bot-chunk = "insurance_bot.chunk.cli:main"
 insurance-bot-index = "insurance_bot.index.__main__:main"
 insurance-bot-ask = "insurance_bot.ask.__main__:main"
+insurance-bot-web = "insurance_bot.web.__main__:main"
+insurance-bot-web-production = "insurance_bot.web.production:main"
 
 [project.optional-dependencies]
 test = [
@@ -34,6 +36,10 @@ embeddings = [
 llm = [
     "anthropic>=2",
 ]
+# Production web server for the hosted chat (compose.prod.yaml).
+web = [
+    "waitress>=3",
+]
 # Jupyter analysis of saved benchmark runs (notebooks/).
 notebooks = [
     "jupyter>=1",
@@ -42,6 +48,9 @@ notebooks = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"insurance_bot.web" = ["static/*", "saved_examples.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,5 +1,7 @@
 """Failures of the ask command, labelled by the stage that failed."""
 
+from insurance_bot.llm import CallLimitError
+
 
 class AskError(Exception):
     """A stage failed, so no answer can be given.
@@ -34,6 +36,8 @@ def describe_api_error(error: BaseException) -> str:
         included only when nothing more specific is known. Redact it before
         printing.
     """
+    if isinstance(error, CallLimitError):
+        return str(error)
     status = getattr(error, "status_code", None)
     name = type(error).__name__
     if status in (401, 403) or "authentication method" in str(error):

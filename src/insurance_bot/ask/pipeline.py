@@ -4,7 +4,7 @@ Dependencies are passed in as functions, so tests need no database, model or API
 """
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from insurance_bot.ask.answer import (
@@ -15,6 +15,7 @@ from insurance_bot.ask.answer import (
     number_passages,
     resolve_citations,
 )
+from insurance_bot.ask.evidence import drop_repeated, limit_evidence
 from insurance_bot.ask.queries import drop_names, merge_results
 from insurance_bot.insurers import INSURERS
 
@@ -34,7 +35,7 @@ class AskResult:
 
     Attributes:
         search_query: The German texts that were searched, separated by " | ".
-        passages: Everything that was retrieved, best first.
+        passages: The evidence, best first, without repeated passages.
         statements: The cited answer; empty means insufficient evidence, unless
             there is a follow-up question.
         unresolved: What the evidence leaves open, or an empty string.
@@ -72,7 +73,9 @@ def remaining_sections(rows: list[dict], insurer_id: str, read_pages: PageReader
 
 def answer_question(question: str, insurer_id: str, language: str, *,
                     rewrite: Callable[[str], list[str]], search: Searcher, answer: Answerer,
-                    read_pages: PageReader = lambda urls, insurer_id: []) -> AskResult:
+                    read_pages: PageReader = lambda urls, insurer_id: [],
+                    extra_urls: Sequence[str] = (), max_chars: int | None = None,
+                    own_words: bool = True) -> AskResult:
     """Answers one question from one insurer's passages.
 
     Args:
@@ -83,6 +86,9 @@ def answer_question(question: str, insurer_id: str, language: str, *,
         search: Insurer-scoped passage search.
         answer: Calls the model. Not called when nothing was retrieved.
         read_pages: Reads the remaining sections of the pages found most often.
+        extra_urls: Pages that are read whatever the search finds, e.g. contact pages.
+        max_chars: Most characters of evidence, or None for no limit.
+        own_words: Whether a German question is also searched as it was written.
 
     Returns:
         The result, with no statements when the evidence is insufficient.
@@ -92,14 +98,19 @@ def answer_question(question: str, insurer_id: str, language: str, *,
     """
     names = INSURERS[insurer_id].names if insurer_id in INSURERS else ()
     queries = rewrite(question)
-    if language == "de" and len(queries) <= 2:  # one question: the member's own wording is safest
+    if own_words and language == "de" and len(queries) <= 2:  # one question: the member's own wording is safest
         queries = [question, *queries[1:]]
     queries = [drop_names(query, names) for query in queries]
     query = " | ".join(queries)
     results = [search(q, insurer_id, TOP_K) for q in queries]
     rows = merge_results(results, TOP_K)
-    rows += remaining_sections(rows, insurer_id, read_pages)
-    passages = number_passages(rows)
+    if extra_urls:  # before the other sections, so that a limit doesn't cut them
+        known = {row["chunk_id"] for row in rows}
+        rows += [r for r in read_pages(list(extra_urls), insurer_id) if r["chunk_id"] not in known]
+    rows += remaining_sections(rows[:TOP_K], insurer_id, read_pages)
+    rows = list({row["chunk_id"]: row for row in rows}.values())
+    rows = drop_repeated(rows)
+    passages = number_passages(rows if max_chars is None else limit_evidence(rows, max_chars))
     if not passages:
         return AskResult(query)
     grounded = answer(question, language, passages)

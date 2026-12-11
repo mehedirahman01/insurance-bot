@@ -1,0 +1,72 @@
+# The hosted chat: HTTPS proxy with reviewer login, the app, and a private PostgreSQL.
+# Run it through deploy/compose.sh, which reads .env.production (see docs/deployment.md):
+#   ./deploy/compose.sh up -d --build
+name: insurance-bot
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env.production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env.production}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [private]          # no published port: only the app can reach it
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    image: insurance-bot-app:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      INSURANCE_BOT_PUBLIC_HOST: ${SITE_HOST:?set SITE_HOST in .env.production}
+      INSURANCE_BOT_LIVE: ${LIVE_ANSWERS:-1}
+      INSURANCE_BOT_WEB_DAILY_CALLS: ${DAILY_CALLS:-50}
+      INSURANCE_BOT_DEMO_MODEL: ${ANSWER_MODEL:-claude-haiku-5-5}
+      INSURANCE_BOT_LOGIN: proxy   # Caddy checks the reviewer login
+    volumes:
+      - usage-log:/data          # the daily call count survives restarts
+    networks: [private, public]  # public: to reach the Claude API
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      SITE_HOST: ${SITE_HOST}
+      REVIEWER_USER: ${REVIEWER_USER:?set REVIEWER_USER in .env.production}
+      REVIEWER_HASH: ${REVIEWER_HASH:?set REVIEWER_HASH in .env.production}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data         # HTTPS certificates
+      - caddy-config:/config
+    networks: [public]
+
+networks:
+  private:
+    internal: true
+  public: {}
+
+volumes:
+  postgres-data:
+  usage-log:
+  caddy-data:
+  caddy-config:

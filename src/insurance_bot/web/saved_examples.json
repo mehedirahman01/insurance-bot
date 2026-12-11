@@ -1,0 +1,93 @@
+[
+  {
+    "question": "How many paid days off do I get when my child is sick?",
+    "created": "2026-12-11",
+    "model": "claude-opus-5-5",
+    "answer": {
+      "type": "answer",
+      "language": "en",
+      "blocks": [
+        {
+          "layout": "prose",
+          "items": [
+            {
+              "text": "In 2026 you can receive child sickness benefit (Kinderkrankengeld) for 15 working days per child per calendar year, or 30 working days if you are a single parent.",
+              "sources": []
+            },
+            {
+              "text": "If you have more than two children, the total is capped at 35 working days per parent, or 70 working days for single parents.",
+              "sources": [
+                1
+              ]
+            },
+            {
+              "text": "Kinderkrankengeld replaces your lost pay for these days rather than your employer continuing to pay you.",
+              "sources": [
+                2
+              ]
+            }
+          ]
+        }
+      ],
+      "follow_up": "",
+      "message": "",
+      "unresolved": "",
+      "unresolved_label": "Not answered by the sources",
+      "sources_label": "Sources",
+      "sources": [
+        {
+          "number": 1,
+          "title": "Wie lang wird Kinderkrankengeld gezahlt?",
+          "url": "https://www.tk.de/techniker/versicherung/tk-leistungen/weitere-leistungen/krankengeld/kinderkrankengeld/dauer-kinderkrankengeld-2006530"
+        },
+        {
+          "number": 2,
+          "title": "Kinderkrankengeld",
+          "url": "https://www.tk.de/techniker/versicherung/tk-leistungen/weitere-leistungen/krankengeld/kinderkrankengeld_2001280"
+        }
+      ]
+    }
+  },
+  {
+    "question": "Zahlt die TK eine Zahnspange?",
+    "created": "2026-12-11",
+    "model": "claude-opus-5-5",
+    "answer": {
+      "type": "answer",
+      "language": "de",
+      "blocks": [
+        {
+          "layout": "prose",
+          "items": [
+            {
+              "text": "Ja, die TK zahlt eine Zahnspange (kieferorthopädische Behandlung), wenn sie medizinisch notwendig ist, wobei es auf Ihr Alter zu Beginn der Behandlung ankommt.",
+              "sources": []
+            },
+            {
+              "text": "Bei Kindern und Jugendlichen unter 18 Jahren übernimmt die TK die Kosten, wenn die Kieferorthopädin oder der Kieferorthopäde mindestens den Schweregrad 3 (KIG 3) feststellt; Zusatzleistungen zahlen Sie selbst.",
+              "sources": []
+            },
+            {
+              "text": "Sind Sie zu Beginn der Behandlung älter als 18, zahlt die TK nur bei schweren Kieferanomalien, die zugleich eine kieferchirurgische Maßnahme erfordern.",
+              "sources": [
+                1
+              ]
+            }
+          ]
+        }
+      ],
+      "follow_up": "",
+      "message": "",
+      "unresolved": "",
+      "unresolved_label": "Von den Quellen nicht beantwortet",
+      "sources_label": "Quellen",
+      "sources": [
+        {
+          "number": 1,
+          "title": "Kieferorthopädische Behandlung",
+          "url": "https://www.tk.de/techniker/versicherung/tk-leistungen/zaehne/kieferorthopaedische-behandlung_2000876"
+        }
+      ]
+    }
+  }
+]

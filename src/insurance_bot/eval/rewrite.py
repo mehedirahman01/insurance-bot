@@ -10,7 +10,10 @@ credentials: ``ant auth login`` or ``ANTHROPIC_API_KEY`` in ``.env``.
 
 from collections.abc import Callable
 
+from insurance_bot import llm
+
 DEFAULT_REWRITE_MODEL = "claude-haiku-5-5"
+MAX_TOKENS = 1024
 
 # Generic instructions only. Nothing from the benchmark goes in here.
 REWRITE_INSTRUCTIONS = (
@@ -24,7 +27,7 @@ Rewriter = Callable[[str], str]
 
 
 def rewrite_request(question: str, model: str, instructions: str = REWRITE_INSTRUCTIONS,
-                    schema: dict | None = None) -> dict:
+                    schema: dict | None = None, max_tokens: int = MAX_TOKENS) -> dict:
     """Builds the Messages API request for one rewrite.
 
     Args:
@@ -32,6 +35,7 @@ def rewrite_request(question: str, model: str, instructions: str = REWRITE_INSTR
         model: Claude model ID.
         instructions: The system prompt.
         schema: JSON schema the output must follow, or None for plain text.
+        max_tokens: Most output tokens, thinking included.
 
     Returns:
         Keyword arguments for ``client.messages.create``. The only user content
@@ -42,7 +46,7 @@ def rewrite_request(question: str, model: str, instructions: str = REWRITE_INSTR
         output_config["format"] = {"type": "json_schema", "schema": schema}
     return {
         "model": model,
-        "max_tokens": 1024,
+        "max_tokens": max_tokens,
         "system": instructions,
         "output_config": output_config,
         "messages": [{"role": "user", "content": question}],
@@ -70,7 +74,7 @@ def clean_rewrite(text: str) -> str:
 
 def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None, *,
                          instructions: str = REWRITE_INSTRUCTIONS, schema: dict | None = None,
-                         clean=clean_rewrite) -> Callable:
+                         clean=clean_rewrite, max_tokens: int = MAX_TOKENS) -> Callable:
     """Creates a rewriter that calls Claude once per question.
 
     Args:
@@ -79,6 +83,7 @@ def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None, *,
         instructions: The system prompt.
         schema: JSON schema the output must follow, or None for plain text.
         clean: Turns the model's text into the result.
+        max_tokens: Most output tokens, thinking included.
 
     Returns:
         A function from question to whatever ``clean`` returns, by default one
@@ -90,18 +95,14 @@ def make_claude_rewriter(model: str = DEFAULT_REWRITE_MODEL, client=None, *,
     """
     if client is None:
         try:
-            import anthropic
-        except ImportError as error:
-            raise RuntimeError(
-                'The anthropic package is not installed. Run: pip install -e ".[llm]"  '
-                "(or skip this method with --skip-rewrite)"
-            ) from error
-        client = anthropic.Anthropic()
+            client = llm.for_purpose(llm.make_client("benchmark"), "rewrite")
+        except RuntimeError as error:
+            raise RuntimeError(f"{error} (or skip this method with --skip-rewrite)") from error
 
     def rewrite(question: str):
         try:
             response = client.messages.create(**rewrite_request(question, model, instructions,
-                                                                schema))
+                                                                schema, max_tokens))
         except Exception as error:  # anthropic.APIError and friends; keep the message.
             raise RuntimeError(
                 f"Rewriting with {model} failed: {error}. Check your credentials "

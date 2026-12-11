@@ -24,7 +24,8 @@ from pathlib import Path
 
 import psycopg
 
-from insurance_bot.ask.__main__ import connect_database, make_ask, make_client
+from insurance_bot import llm
+from insurance_bot.ask.__main__ import CALLS_PER_QUESTION, connect_database, make_ask, make_client
 from insurance_bot.ask.answer import DEFAULT_ANSWER_MODEL, render_answer
 from insurance_bot.ask.errors import AskError
 from insurance_bot.ask.language import detect_language
@@ -372,9 +373,15 @@ def command_run(args: argparse.Namespace, connect, client_factory, embedder_fact
         print("Fix the problems above before running.", file=sys.stderr)
         return 1
     data = load_cases(args.cases)
+    client = client_factory()
+    questions = sum(len(case["questions"]) for case in data["cases"])
+    try:
+        llm.require_calls(client, questions * CALLS_PER_QUESTION)  # all or nothing
+    except llm.CallLimitError as error:
+        raise AskError(AskError.API, str(error)) from error
     now = datetime.now(timezone.utc)
     results = run_all(
-        data, connect=connect, client=client_factory(), embedder=embedder_factory(args.model),
+        data, connect=connect, client=client, embedder=embedder_factory(args.model),
         rewrite_model=args.rewrite_model, answer_model=args.answer_model,
         on_result=lambda key, r: print(f"{key}: {r['error'] or r['outcome']}"),
     )
@@ -405,7 +412,8 @@ def command_report(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, *, connect=connect_database, client_factory=make_client,
+def main(argv: list[str] | None = None, *, connect=connect_database,
+         client_factory=lambda: make_client("eval"),
          embedder_factory=make_embedder) -> int:
     """Runs one evaluation command.
 

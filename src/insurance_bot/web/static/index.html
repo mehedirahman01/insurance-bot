@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Insurance Bot</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 5 7.5v7.3C5 22 9.7 27.4 16 29c6.3-1.6 11-7 11-14.2V7.5L16 3Z"/><path class="tick" d="m11 16 3.5 3.5L21.5 12"/></svg>
+    <div>
+      <h1>Insurance Bot</h1>
+      <p data-t="tagline"></p>
+    </div>
+  </div>
+  <div class="tools">
+    <span id="mode-chip" class="chip"></span>
+    <button id="new-chat" type="button" class="ghost" data-t-label="newChat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <span data-t="newChat"></span>
+    </button>
+    <details id="settings">
+      <summary class="ghost" data-t-label="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      </summary>
+      <div class="panel">
+        <h2 data-t="settings"></h2>
+        <label for="language" data-t="language"></label>
+        <select id="language">
+          <option value="auto" data-t="automatic"></option>
+          <option value="en">English</option>
+          <option value="de">Deutsch</option>
+        </select>
+        <fieldset id="mode-field">
+          <legend data-t="answers"></legend>
+          <label><input type="radio" name="mode" value="answer"> <span data-t="liveMode"></span></label>
+          <label><input type="radio" name="mode" value="search"> <span data-t="searchMode"></span></label>
+        </fieldset>
+        <p id="budget" class="small"></p>
+        <p class="small" data-t="privacy"></p>
+      </div>
+    </details>
+  </div>
+</header>
+<main id="log" role="log" aria-live="polite" aria-relevant="additions"></main>
+<form id="composer">
+  <div class="field">
+    <textarea id="message" rows="1" maxlength="500" autocomplete="off" data-t-label="placeholder"></textarea>
+    <button id="send" type="submit" data-t-label="send">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+    </button>
+  </div>
+  <p class="small" data-t="disclaimer"></p>
+</form>
+<script src="/app.js"></script>
+</body>
+</html>

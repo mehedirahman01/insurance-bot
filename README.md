@@ -1,6 +1,10 @@
 # insurance_bot
 
-A Python terminal chatbot, in progress, that answers English and German questions about
+> **[Live demo](https://insurance-bot-1061778970809.europe-west1.run.app)** — TK member chat in English and German.
+> It searches TK's official pages for free; Claude answers are switched off for now. The first visit
+> after a quiet period takes about 30 seconds to start.
+
+A Python chatbot for the browser and the terminal, in progress, that answers English and German questions about
 German statutory health and long-term care insurance. It uses official public pages (and
 later PDFs) from three German insurers. **TK (Techniker Krankenkasse)** is the first insurer.
 The other two will be added through configuration.
@@ -22,6 +26,9 @@ no insurance advice.
 | Hybrid search (keyword + vector) | done, used by `ask` |
 | Claude turns questions into German search queries | done (`ask`; the benchmark has its own version) |
 | `ask` command: short cited answers, follow-up questions (Claude + Pydantic) | done (TK) |
+| Chat page: live answers with follow-ups, free source search | done (TK) |
+| Hosting: public demo on Cloud Run with Neon (scales to zero) | live, Claude answers off |
+| Hosting alternative: Docker Compose on a VPS with HTTPS and a reviewer login | ready, not deployed |
 | Answer-quality evaluation (20 cases, manual review) | done (TK) |
 | PDFs, TK's English pages | later |
 | Other two insurers, Langfuse tracing, Airflow scheduling | later |
@@ -38,6 +45,7 @@ robots.txt -> sitemaps --(tk_sitemap_spider)--> data/sitemap_urls.jsonl
    --(index embed)--> PostgreSQL passage_embeddings (pgvector, E5)
    --(index search / eval.retrieval)--> ranked passages, data/eval/*.json
    --(ask)--> detect EN/DE -> German search queries -> hybrid search -> cited answer
+   --(web)--> chat page: small talk locally; follow-up -> complete question -> cited answer
    --(eval.answers)--> data/eval/answers/*.json + manual review -> report
    --(notebooks/)--> comparison of benchmark runs
 ```
@@ -55,7 +63,7 @@ time. Everything under `data/` is generated locally and never committed. Details
 - macOS or Linux shell (Windows: use `.venv\Scripts\activate`)
 - Docker Desktop, or Docker Engine with Compose, for PostgreSQL
 - Internet access to `www.tk.de` (crawl) and `huggingface.co` (first `embed` downloads about 470 MB)
-- An Anthropic account for `ask` (optional if you only crawl, index and search)
+- An Anthropic account for `ask` and live answers in the chat page (optional if you only crawl, index and search)
 
 ## Environment variables
 
@@ -68,8 +76,63 @@ already exported in your shell take precedence over `.env`.
 | `POSTGRES_PORT` | Docker Compose (host port) | `5433` |
 | `DATABASE_URL` | Python commands | `postgresql://insurance_bot:<password>@localhost:5433/insurance_bot` |
 | `ANTHROPIC_API_KEY` | `ask`, benchmark rewrite method (or use `ant auth login`) | unset |
+| `INSURANCE_BOT_DAILY_CALLS` | `ask` and evaluations: most Claude calls per day (default 20) | `20` |
+| `INSURANCE_BOT_WEB_DAILY_CALLS` | chat page: most Claude calls per day (default 50) | `50` |
+| `INSURANCE_BOT_MAX_OUTPUT_TOKENS` | all Claude calls: most output tokens each (default 4000) | `4000` |
+| `INSURANCE_BOT_DEMO_MODEL` | chat page: answer model, set on the server only | `claude-haiku-5-5` |
 | `TEST_DATABASE_URL` | opt-in database tests | same as `DATABASE_URL` |
 | `RUN_MODEL_TESTS` | opt-in real-model tests | `1` |
+
+## Open the chat page
+
+If the index is already built, this is all you need. First start Docker Desktop and wait until it
+says it is running. Then open a terminal and run:
+
+```bash
+cd ~/insurance_bot                     # go to the project folder
+source .venv/bin/activate              # use the project's Python
+docker compose up -d                   # start the database
+python -m insurance_bot.web --live     # start the chat with live answers
+```
+
+After a few seconds it prints an address. Open <http://localhost:8000> in your browser. Keep the
+terminal open while you chat, and press Ctrl+C in it to stop. If port 8000 is taken, add
+`--port 8001`. Without `--live`, the page only searches TK's pages and can't make any paid call.
+
+**Chatting.** Write as you would to a support agent, in English or German. Greetings, thanks and
+"What can you help with?" are answered on your computer, for free. Follow-ups such as "What if I need
+it tomorrow?" are understood from the last three turns, and a new topic starts fresh. Questions about
+your own case ("Where is my card?") get the official TK channel to check it, because the bot can't see
+member accounts. **New chat** clears everything. The reply language is detected from each message; the
+settings menu can fix it to English or German.
+
+**Free source search.** In the settings, **Source search** lists up to five official TK pages, each once,
+with an excerpt. It also appears as a button when live answers are off or used up. On the 25 answerable
+evaluation questions, the right page was first for 16 and in the top five for 24. The word list it uses for
+English questions (`ask/local_search.py`) was written with those questions known, so expect less on new ones.
+
+What protects your credit in the chat:
+
+| Protection | How it works |
+|---|---|
+| Daily limit | 50 Claude calls a day (25 answers), in its own log (`data/web_usage.sqlite`), separate from `ask` and evaluations. One answer takes two calls: understanding the message with the chat so far, then the answer. Failed calls count. The count survives restarts and resets at midnight. |
+| Haiku only | Both calls use `claude-haiku-5-5`. The page can't choose a model, and there is no fallback to a larger one. |
+| Bounded input | Messages up to 500 characters, the last 3 turns (answers cut to 600 characters) for the first call only, and at most 16,000 characters of TK passages for the answer. A passage whose full text is inside another one is not sent twice. |
+| Bounded output | At most 800 output tokens for the first call and 2,500 for the answer, thinking included. |
+| No retries | A failed call is not repeated automatically. |
+
+Change the limit with `INSURANCE_BOT_WEB_DAILY_CALLS` in `.env`. It limits calls, not dollars, so also set a
+spending limit in the Claude Console. To see what was used (model and tokens, never your questions):
+
+```bash
+sqlite3 -header -column data/web_usage.sqlite "SELECT started_at, purpose, model, outcome, input_tokens, output_tokens FROM calls ORDER BY id DESC LIMIT 20"
+```
+
+The file appears after the first paid call. `ask` and the evaluation use `data/api_usage.sqlite` and
+`INSURANCE_BOT_DAILY_CALLS` (default 20) instead.
+
+To put the chat online, see [docs/cloud-run.md](docs/cloud-run.md)
+(Cloud Run and Neon, scales to zero) or [docs/deployment.md](docs/deployment.md) (one VPS with Docker Compose).
 
 ## Quick start from a fresh clone
 
@@ -80,7 +143,7 @@ Run everything from the project root, the folder that contains `pyproject.toml`.
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -e ".[test,embeddings,llm]"
+python -m pip install -e ".[test,embeddings,llm,web]"
 python -m pytest                       # offline tests, no network
 
 # 2. Start PostgreSQL 17 + pgvector on localhost:5433
@@ -111,7 +174,10 @@ python -m insurance_bot.index search "Who counts as a close relative for care le
 ant auth login                         # or set ANTHROPIC_API_KEY in .env
 python -m insurance_bot.ask "Who counts as a close relative for care leave?" --insurer tk
 
-# 7. Benchmark (add --skip-rewrite if you have no Anthropic credentials)
+# 7. Or chat in the browser (50 paid calls a day; leave out --live for free source search)
+python -m insurance_bot.web --live
+
+# 8. Benchmark (add --skip-rewrite if you have no Anthropic credentials)
 python -m insurance_bot.eval.retrieval benchmarks/tk_bilingual_retrieval.json --skip-rewrite
 ```
 
@@ -183,7 +249,7 @@ How it works:
 
 Options: `--verbose` shows the search query and retrieved passages on stderr.
 `--answer-model` (default `claude-opus-5-5`) and `--rewrite-model` (default
-`claude-haiku-5-5`) change the Claude models. Your question and the retrieved passages are sent
+`claude-haiku-5-5`) change the Claude models. The daily call limit applies here too. Your question and the retrieved passages are sent
 to the Anthropic API. The same command is installed as `insurance-bot-ask`.
 
 Exit codes: `0` answer, follow-up question or insufficient evidence, `1` a stage failed (the message starts with
@@ -468,7 +534,8 @@ python -m insurance_bot.eval.answers report data/eval/answers/<run>.json
 ```
 
 This runs 26 questions through the same pipeline as `ask` and saves the answers with a blank
-review file. Score the review file by hand, then `report` builds a per-question table. Rubric
+review file. A run needs 52 calls, more than the default daily limit, so it refuses to start unless you
+raise `INSURANCE_BOT_DAILY_CALLS`. Score the review file by hand, then `report` builds a per-question table. Rubric
 and results are in [docs/answer-evaluation.md](docs/answer-evaluation.md).
 
 ## Tests
@@ -490,7 +557,7 @@ Real-model tests download the E5 model and run only when you ask for them:
 RUN_MODEL_TESTS=1 python -m pytest -m model
 ```
 
-No test calls the Anthropic API. The rewriter and `ask` are tested with fakes.
+No test calls the Anthropic API. The rewriter, `ask` and the chat page are tested with fakes.
 
 GitHub Actions (`.github/workflows/tests.yml`) runs the offline tests on Python 3.11 and
 3.13, and the database tests against a `pgvector/pgvector:pg17` service container. Model
@@ -523,8 +590,16 @@ src/insurance_bot/
   ask/queries.py           question -> German search queries
   ask/answer.py            answer request, Pydantic schema, citation checks, output
   ask/pipeline.py          question -> search query -> passages -> cited answer
+  ask/evidence.py          drop repeated passages before they are sent to Claude
+  ask/local_search.py      free source search without Claude
   ask/errors.py            errors labelled by stage
   ask/__main__.py          ask command
+  llm.py                   Claude client with daily limit and usage log
+  web/__main__.py          chat page command and server
+  web/app.py               HTTP routes, input checks, security headers
+  web/chat.py              chat messages -> data for the page
+  web/static/              the page itself (HTML, CSS, JavaScript)
+  web/saved_examples.json  earlier answers shown as examples
   eval/retrieval.py        bilingual retrieval benchmark
   eval/rewrite.py          Claude rewrite of English questions into German queries
   eval/answers.py          answer-quality evaluation of the ask command

@@ -1,0 +1,16 @@
+# Versions tested on the development Mac (2026-12-11), so the server builds the same app.
+anthropic==2.19.0
+lxml==6.2.1
+numpy==2.5.5
+psycopg==3.3.10
+psycopg-binary==3.3.10
+pydantic==2.14.4
+scikit-learn==1.10.0
+scipy==1.18.1
+Scrapy==2.20.0
+sentence-transformers==6.3.0
+tokenizers==0.23.3
+transformers==5.27.0
+safetensors==0.8.0
+w3lib==2.6.0
+waitress==3.0.2
