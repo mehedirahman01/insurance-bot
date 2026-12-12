@@ -1,9 +1,9 @@
 # insurance_bot
 
-A Python chatbot for the browser and the terminal, in progress, that answers English and German questions about
-German statutory health and long-term care insurance. It uses official public pages (and
-later PDFs) from three German insurers. **TK (Techniker Krankenkasse)** is the first insurer.
-The other two will be added through configuration.
+A Python chatbot, still in progress, that answers English and German questions about German
+statutory health and long-term care insurance, in the browser or in the terminal. It answers from
+the official public pages (and later the PDFs) of three German insurers. **TK (Techniker
+Krankenkasse)** is the first insurer. The other two will be added through configuration.
 
 This is a learning and portfolio project. It is not affiliated with any insurer and gives
 no insurance advice.
@@ -17,7 +17,7 @@ The demo is the TK chat page, hosted on Google Cloud Run with the index in Neon 
 - **Languages:** English and German, detected from each message.
 - **Answers:** Claude Haiku, with citations to official TK pages, up to 25 answers a day.
 - **After the daily limit:** free search of TK's pages until midnight (Europe/Berlin).
-- **Start-up:** after a quiet period the page opens in about 4 seconds, and the first answer can take about 35 seconds longer.
+- **Start-up:** after a quiet period, the page opens in about 4 seconds, and the first answer can take about 35 seconds longer.
 
 Setup and costs are described in [docs/cloud-run.md](docs/cloud-run.md).
 
@@ -44,23 +44,52 @@ Setup and costs are described in [docs/cloud-run.md](docs/cloud-run.md).
 
 ## Architecture and data flow
 
-```
-robots.txt -> sitemaps --(tk_sitemap_spider)--> data/sitemap_urls.jsonl
-   --(crawl select)--> data/discovered.jsonl (member pages only)
-   --(tk_fetch_spider, in batches)--> data/raw/tk/*.html + data/records.jsonl
-   --(extract.cli)--> data/extracted/documents.jsonl
-   --(chunk.cli)--> data/chunks/passages.jsonl
-   --(index load)--> PostgreSQL passages (German tsvector)
-   --(index embed)--> PostgreSQL passage_embeddings (pgvector, E5)
-   --(index search / eval.retrieval)--> ranked passages, data/eval/*.json
-   --(ask)--> detect EN/DE -> German search queries -> hybrid search -> cited answer
-   --(web)--> chat page: small talk locally; follow-up -> complete question -> cited answer
-   --(eval.answers)--> data/eval/answers/*.json + manual review -> report
-   --(notebooks/)--> comparison of benchmark runs
+### Indexing
+
+```mermaid
+flowchart TD
+    A["TK robots.txt and sitemaps"] --> B["Scrapy sitemap spider<br/>and crawl select"]
+    B --> C["Scrapy fetch spider<br/>raw HTML pages"]
+    C --> D["Article extraction"]
+    D --> E["Heading-aware passages"]
+    E --> F["German full-text index<br/>index load"]
+    E --> G["E5 embeddings<br/>index embed"]
+    F --> H[("PostgreSQL with pgvector<br/>local Docker")]
+    G --> H
+    H -- "deploy/dump.sh" --> I["Prebuilt index dump"]
+    I -- "restore-neon.sh" --> J[("Neon PostgreSQL<br/>live demo")]
 ```
 
-Each stage reads the previous stage's file, so you can re-run and inspect stages one at a
-time. Everything under `data/` is generated locally and never committed. Details are in
+The live demo does not crawl TK. It searches the prebuilt index from the local database,
+restored once into Neon.
+
+### Chat
+
+```mermaid
+flowchart TD
+    M["Message in English or German"] --> APP["Python app on Cloud Run<br/>detects the language"]
+    APP --> P{"Which path?"}
+    P -- "greeting, thanks, help" --> T["Local reply<br/>no Claude call"]
+    P -- "source search" --> S["Free source search<br/>up to 5 TK pages"]
+    P -- "live answer" --> L{"Live on and<br/>calls left today?"}
+    L -. "no" .-> S
+    L -- "yes" --> Q["Haiku rewrites the query<br/>follow-up, German search terms"]
+    Q --> R["Hybrid retrieval<br/>E5 and German full text"]
+    R -- "passages found" --> W["Haiku writes the answer<br/>from the passages only"]
+    R -. "nothing found" .-> O3
+    W --> V{"Citation validation"}
+    V --> O1["Cited answer"]
+    V --> O2["Follow-up question"]
+    V --> O3["Insufficient evidence"]
+    V -. "invalid citations" .-> X["Answer withheld"]
+```
+
+The `ask` command runs the same live path in the terminal, with `claude-opus-5-5` as its default
+answer model. Without `--live`, or once the daily limit is reached, the chat offers free source
+search instead of an answer.
+
+Each indexing stage reads the previous stage's file, so you can re-run and inspect the stages
+one at a time. Everything under `data/` is generated locally and never committed. Details are in
 `docs/`: [data model](docs/data-model.md), [design decisions](docs/design-decisions.md),
 [crawl scope and coverage](docs/crawl-scope.md), the
 [retrieval benchmark](docs/retrieval-benchmark.md), and the
@@ -87,6 +116,7 @@ already exported in your shell take precedence over `.env`.
 | `ANTHROPIC_API_KEY` | `ask`, benchmark rewrite method (or use `ant auth login`) | unset |
 | `INSURANCE_BOT_DAILY_CALLS` | `ask` and evaluations: most Claude calls per day (default 20) | `20` |
 | `INSURANCE_BOT_WEB_DAILY_CALLS` | chat page: most Claude calls per day (default 50) | `50` |
+| `INSURANCE_BOT_WEB_USAGE_PATH` | chat page: usage log file, or `postgres` to keep it in the database (the hosted demo does) | `data/web_usage.sqlite` |
 | `INSURANCE_BOT_MAX_OUTPUT_TOKENS` | all Claude calls: most output tokens each (default 4000) | `4000` |
 | `INSURANCE_BOT_DEMO_MODEL` | chat page: answer model, set on the server only | `claude-haiku-5-5` |
 | `TEST_DATABASE_URL` | opt-in database tests | same as `DATABASE_URL` |
@@ -115,17 +145,17 @@ your own case ("Where is my card?") get the official TK channel to check it, bec
 member accounts. **New chat** clears everything. The reply language is detected from each message; the
 settings menu can fix it to English or German.
 
-**Free source search.** In the settings, **Source search** lists up to five official TK pages, each once,
-with an excerpt. It also appears as a button when live answers are off or used up. On the 25 answerable
+**Free source search.** In the settings, **Source search** lists up to five official TK pages, each
+with an excerpt and none of them twice. It also appears as a button when live answers are off or used up. On the 25 answerable
 evaluation questions, the right page was first for 16 and in the top five for 24. The word list it uses for
-English questions (`ask/local_search.py`) was written with those questions known, so expect less on new ones.
+English questions (`ask/local_search.py`) was written with those questions in mind, so expect weaker results on new ones.
 
 What protects your credit in the chat:
 
 | Protection | How it works |
 |---|---|
-| Daily limit | 50 Claude calls a day (25 answers), in its own log (`data/web_usage.sqlite`), separate from `ask` and evaluations. One answer takes two calls: understanding the message with the chat so far, then the answer. Failed calls count. The count survives restarts and resets at midnight. |
-| Haiku only | Both calls use `claude-haiku-5-5`. The page can't choose a model, and there is no fallback to a larger one. |
+| Daily limit | 50 Claude calls a day (25 answers), in its own log (`data/web_usage.sqlite`, or the Neon database for the hosted demo), separate from `ask` and evaluations. One answer takes two calls: understanding the message with the chat so far, then the answer. Failed calls count. The count survives restarts and resets at midnight. |
+| Haiku only | Both calls use `claude-haiku-5-5`. Only the server can change the answer model (`INSURANCE_BOT_DEMO_MODEL`). The page can't choose a model, and there is no fallback to a larger one. |
 | Bounded input | Messages up to 500 characters, the last 3 turns (answers cut to 600 characters) for the first call only, and at most 16,000 characters of TK passages for the answer. A passage whose full text is inside another one is not sent twice. |
 | Bounded output | At most 800 output tokens for the first call and 2,500 for the answer, thinking included. |
 | No retries | A failed call is not repeated automatically. |
@@ -277,7 +307,7 @@ python -m insurance_bot.index compare \
   --insurer tk --heading "Wer sind nahe Angehörige?" --top 5
 ```
 
-Output with an early 5-page sample (38 passages). With the full index the ranks differ:
+Output from an early 5-page sample (38 passages). The ranks differ with the full index:
 
 ```
 Rank of "Wer sind nahe Angehörige?" in the top 5 (tk):
@@ -317,8 +347,9 @@ Add `-L INFO` to see each request and the crawl statistics.
 
 ### Download a small batch of discovered pages
 
-Two steps with the same prefix: discovery saves its URLs to a file, then the fetch
-command downloads them.
+This takes two steps with the same prefix: discovery saves its URLs to a file, and the fetch
+command downloads them. It skips `crawl select`, which the quick start uses to keep only member
+pages, so use it for small tests.
 
 ```bash
 scrapy runspider src/insurance_bot/crawl/tk_sitemap_spider.py -a prefix=/techniker -a limit=5 -O data/discovered.jsonl
@@ -331,9 +362,9 @@ under `data/raw/tk/`, with one line in `data/records.jsonl` for each saved file.
 it prints a report:
 
 - **Saved**: the HTML file and its metadata record were written.
-- **Skipped**: we chose not to fetch or save it. Reasons are `robots_txt`, `out_of_scope`,
+- **Skipped**: the spider chose not to fetch or save the page. Reasons are `robots_txt`, `out_of_scope`,
   `out_of_scope_redirect` and `not_html` (for example a PDF; PDFs come later).
-- **Failed**: we tried and it went wrong, for example `http_404` or `TimeoutError`.
+- **Failed**: the spider tried, and the request failed, for example `http_404` or `TimeoutError`.
 
 Check that every record points at a real file:
 
@@ -445,9 +476,10 @@ all words to match. If nothing does, it tries any word and says so.
 ### Multilingual vector search (pgvector)
 
 Model: **`intfloat/multilingual-e5-small`**, which gives **384-dimensional** vectors.
+
 - It is trained for search in about 100 languages, so an English question can find a
   German passage.
-- At about 118M parameters, it runs on a laptop CPU in seconds for our passages.
+- With about 118M parameters, it runs on a laptop CPU, and no GPU is needed.
 - It is MIT-licensed.
 
 E5 expects `query: ` in front of questions and `passage: ` in front of the texts being
@@ -542,7 +574,7 @@ python -m insurance_bot.eval.answers run       # paid Claude calls: 26 answers, 
 python -m insurance_bot.eval.answers report data/eval/answers/<run>.json
 ```
 
-This runs 26 questions through the same pipeline as `ask` and saves the answers with a blank
+This runs the 26 questions of 20 cases through the same pipeline as `ask` and saves the answers with a blank
 review file. A run needs 52 calls, more than the default daily limit, so it refuses to start unless you
 raise `INSURANCE_BOT_DAILY_CALLS`. Score the review file by hand, then `report` builds a per-question table. Rubric
 and results are in [docs/answer-evaluation.md](docs/answer-evaluation.md).
@@ -607,6 +639,7 @@ src/insurance_bot/
   web/__main__.py          chat page command and server
   web/app.py               HTTP routes, input checks, security headers
   web/chat.py              chat messages -> data for the page
+  web/production.py        hosted chat server (Cloud Run or VPS), login and port settings
   web/static/              the page itself (HTML, CSS, JavaScript)
   web/saved_examples.json  earlier answers shown as examples
   eval/retrieval.py        bilingual retrieval benchmark
@@ -614,11 +647,14 @@ src/insurance_bot/
   eval/answers.py          answer-quality evaluation of the ask command
   eval/compare_runs.py     pure helpers to compare saved benchmark runs
 benchmarks/                benchmark questions, expected passages and facts (no TK text)
-docs/                      data model, design decisions, crawl scope, benchmark
+deploy/                    index dump and restore, Cloud Run and VPS scripts
+docs/                      data model, design decisions, crawl scope, benchmark, evaluation, hosting
 notebooks/                 Jupyter analysis of saved benchmark runs
 tests/                     pytest tests with synthetic fixtures
 .github/workflows/         CI
 compose.yaml               local PostgreSQL + pgvector
+compose.prod.yaml          hosting alternative: chat, database and HTTPS on one VPS
+Dockerfile                 image of the hosted chat
 .env.example               settings template (copy to .env)
 data/                      everything generated locally, ignored by Git
 ```
