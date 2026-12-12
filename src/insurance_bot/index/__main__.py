@@ -11,18 +11,25 @@ Run from the project root (with PostgreSQL running, see README):
 """
 
 import argparse
+import os
 import sys
 import textwrap
 from pathlib import Path
 
 from insurance_bot.config import database_url, load_env_file
 from insurance_bot.index import db, vectors
-from insurance_bot.index.embeddings import DEFAULT_MODEL_ID, Embedder, SentenceTransformerEmbedder
+from insurance_bot.index.embeddings import (
+    DEFAULT_MODEL_ID,
+    Embedder,
+    OnnxE5Embedder,
+    SentenceTransformerEmbedder,
+)
 from insurance_bot.index.hybrid import hybrid_search
 from insurance_bot.index.passages_file import ReadReport, read_documents
 
 DEFAULT_PASSAGES = Path("data/chunks/passages.jsonl")
 EXCERPT_CHARS = 320
+ONNX_VARIABLE = "INSURANCE_BOT_E5_ONNX_DIR"
 MODES = ("keyword", "vector", "hybrid")
 
 
@@ -33,8 +40,12 @@ def make_embedder(model_id: str) -> Embedder:
         model_id: Hugging Face model ID.
 
     Returns:
-        An embedder.
+        An embedder. Where ``INSURANCE_BOT_E5_ONNX_DIR`` names a folder with the model's
+        ONNX files, as in the Docker image, the default model runs without PyTorch.
     """
+    folder = os.environ.get(ONNX_VARIABLE, "").strip()
+    if folder and model_id == DEFAULT_MODEL_ID:
+        return OnnxE5Embedder(Path(folder))
     return SentenceTransformerEmbedder(model_id)
 
 

@@ -14,6 +14,7 @@ chat whose containers come and go keeps it in PostgreSQL instead (``PostgresUsag
 import os
 import sqlite3
 import sys
+import threading
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -298,6 +299,10 @@ class LimitedClient:
         """Returns the same client with another purpose in the log."""
         return LimitedClient(self._client, self._log, self._limits, self._command, purpose)
 
+    def warm_up(self) -> None:
+        """Creates a client that was made with ``lazy``. Makes no call."""
+        self._client.messages
+
     def calls_left(self) -> int:
         """Returns how many calls today's limit still allows."""
         return max(0, self._limits.daily_calls - self._log.calls_today())
@@ -329,10 +334,11 @@ class LimitedClient:
             CallLimitError: If the limit is used up. Errors of the SDK pass through.
         """
         request["max_tokens"] = min(request["max_tokens"], self._limits.output_tokens)
+        messages = self._client.messages  # a client that can't be created costs no call
         entry = self._log.start(self._limits, self._command, self._purpose,
                                 request["model"])
         try:
-            response = self._client.messages.create(**request)
+            response = messages.create(**request)
         except BaseException as error:
             self._finish(entry, type(error).__name__)
             raise
@@ -362,8 +368,33 @@ def for_purpose(client, purpose: str):
     return client.for_purpose(purpose) if isinstance(client, LimitedClient) else client
 
 
+class _LazyClient:
+    """Creates the Anthropic client on first use, because importing the SDK takes seconds
+    where files are slow to read, as on Cloud Run."""
+
+    def __init__(self, create: Callable[[], object]):
+        self._create, self._client, self._lock = create, None, threading.Lock()
+
+    @property
+    def messages(self):
+        with self._lock:
+            if self._client is None:
+                self._client = self._create()
+            return self._client.messages
+
+
+def _anthropic_client():
+    try:
+        import anthropic
+    except ImportError as error:
+        raise RuntimeError("The anthropic package is not installed. Run: "
+                           'python -m pip install -e ".[llm]"') from error
+    return anthropic.Anthropic(timeout=API_TIMEOUT_SECONDS, max_retries=0)
+
+
 def make_client(command: str, *, path: Path = USAGE_PATH, variable: str = DAILY_CALLS_VARIABLE,
-                default_calls: int = DEFAULT_DAILY_CALLS, log=None) -> LimitedClient:
+                default_calls: int = DEFAULT_DAILY_CALLS, log=None,
+                lazy: bool = False) -> LimitedClient:
     """Creates the Claude client for a command.
 
     Args:
@@ -372,6 +403,7 @@ def make_client(command: str, *, path: Path = USAGE_PATH, variable: str = DAILY_
         variable: The environment variable with the daily limit.
         default_calls: The daily limit if that variable is unset.
         log: A usage log to use instead of the file at ``path``, such as a ``PostgresUsageLog``.
+        lazy: Import the SDK and check the credentials on first use instead of now.
 
     Returns:
         A client with limits, a usage log and no automatic retries.
@@ -381,10 +413,5 @@ def make_client(command: str, *, path: Path = USAGE_PATH, variable: str = DAILY_
             of the SDK, such as missing credentials, pass through.
     """
     limits = read_limits(variable=variable, default_calls=default_calls)
-    try:
-        import anthropic
-    except ImportError as error:
-        raise RuntimeError("The anthropic package is not installed. Run: "
-                           'python -m pip install -e ".[llm]"') from error
-    client = anthropic.Anthropic(timeout=API_TIMEOUT_SECONDS, max_retries=0)
+    client = _LazyClient(_anthropic_client) if lazy else _anthropic_client()
     return LimitedClient(client, log or UsageLog(path), limits, command)

@@ -21,6 +21,7 @@ const TEXT = {
     saved: (date) => `Saved example from ${date}, not a live answer.`,
     working: ["Searching TK's pages", "Writing the answer and checking its sources"],
     searching: ["Searching TK's pages"],
+    waking: "Starting the search. This takes a moment after a quiet period",
     left: (n) => n === 1 ? "1 live answer left today." : `${n} live answers left today.`,
     liveChip: "Live", searchChip: "Source search",
     sources: (n) => n === 1 ? "1 source" : `${n} sources`,
@@ -43,6 +44,7 @@ const TEXT = {
     saved: (date) => `Gespeichertes Beispiel vom ${date}, keine Live-Antwort.`,
     working: ["Durchsuche die TK-Seiten", "Schreibe die Antwort und prüfe die Quellen"],
     searching: ["Durchsuche die TK-Seiten"],
+    waking: "Die Suche startet. Nach einer Pause dauert das einen Moment",
     left: (n) => n === 1 ? "Heute noch 1 Live-Antwort." : `Heute noch ${n} Live-Antworten.`,
     liveChip: "Live", searchChip: "Quellensuche",
     sources: (n) => n === 1 ? "1 Quelle" : `${n} Quellen`,
@@ -53,7 +55,7 @@ const TEXT = {
   },
 };
 
-const state = { live: false, mode: "search", answersLeft: 0, history: [], lastLanguage: "", chat: 0, busy: null };
+const state = { live: false, mode: "search", answersLeft: 0, history: [], lastLanguage: "", chat: 0, busy: null, ready: false };
 const browserLanguage = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -121,11 +123,14 @@ function addBot(language, className = "") {
 }
 
 function showProgress(bot, steps) {
+  const waking = !state.ready;
+  if (waking) steps = [t("waking"), ...steps];
   const line = add(bot, "p", "", "progress");
   add(line, "span", "", "dots").setAttribute("aria-hidden", "true");
   const label = add(line, "span", steps[0]);
   let step = 0;
   const timer = setInterval(() => {
+    if (waking && step === 0 && !state.ready) return;
     if (step + 1 < steps.length) label.textContent = steps[++step];
   }, 3500);
   return () => clearInterval(timer);
@@ -339,6 +344,9 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("click", (event) => {
   if ($("settings").open && !$("settings").contains(event.target)) $("settings").open = false;
 });
+
+// The server gets its search ready during this request, while the visitor reads the welcome.
+getJson("/api/ready").catch(() => {}).finally(() => { state.ready = true; });
 
 (async () => {
   try {

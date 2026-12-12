@@ -23,6 +23,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from functools import partial
 
 from insurance_bot.ask.__main__ import connect_database
 from insurance_bot.config import redact_secrets
@@ -31,7 +32,7 @@ from insurance_bot.web.__main__ import describe, make_web_client, prepare, quiet
 from insurance_bot.web.app import make_app, require_login
 
 PORT = 8000
-THREADS = 4
+THREADS = 8
 HOST_PATTERN = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d+)?")
 
 
@@ -105,7 +106,9 @@ def main() -> int:
     try:
         host, live = read_settings()
         login, port = read_login(), read_port()
-        backend, passages, model = prepare(connect_database, make_embedder, make_web_client, live)
+        # The search model and the Claude SDK load after the page is open (``/api/ready``).
+        backend, passages, model = prepare(connect_database, make_embedder,
+                                           partial(make_web_client, lazy=True), live, preload=False)
         from waitress import serve
     except ImportError:
         print('Waitress is missing. Run: python -m pip install -e ".[web]"', file=sys.stderr)

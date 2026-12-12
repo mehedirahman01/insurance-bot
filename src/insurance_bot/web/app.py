@@ -148,6 +148,9 @@ def _respond(environ, backend: Backend, hosts: frozenset[str],
         return 200, kind, (STATIC / name).read_bytes()
     if path == "/api/status":
         return _json(status(backend))
+    if path == "/api/ready":  # answers once the search model is loaded
+        backend.warm_up()
+        return _json({"ready": True})
     if path == "/api/examples":
         return _json(saved_examples())
     raise _Refused(404, "Not found.")

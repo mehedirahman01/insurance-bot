@@ -12,7 +12,7 @@ import pytest
 
 from insurance_bot.llm import CallLimitError, LimitedClient, Limits, PostgresUsageLog
 from insurance_bot.web import __main__ as web_main
-from insurance_bot.web.app import require_login
+from insurance_bot.web.app import make_app, require_login
 from insurance_bot.web.production import read_login, read_port
 
 PASSWORD = "correct-horse-battery"
@@ -95,6 +95,56 @@ def test_the_port_comes_from_cloud_run(environ, expected):
             read_port(environ)
     else:
         assert read_port(environ) == expected
+
+
+class SlowEmbedder:
+    """Counts how often the model is loaded."""
+
+    model_id, dimensions = "test", 2
+
+    def __init__(self):
+        self.calls = 0
+
+    def embed_query(self, text):
+        self.calls += 1
+        return [1.0, 0.0]
+
+
+def test_the_page_opens_before_the_model_is_loaded(monkeypatch):
+    monkeypatch.setattr(web_main, "check_index", lambda connect: 1)
+    embedder = SlowEmbedder()
+    backend, _, _ = web_main.prepare(None, lambda model_id: embedder, None, live=False, preload=False)
+    app = make_app(backend, frozenset({"demo.test"}))
+
+    def get(path):
+        seen = {}
+        body = b"".join(app({"REQUEST_METHOD": "GET", "PATH_INFO": path, "HTTP_HOST": "demo.test"},
+                            lambda status, headers: seen.update(code=int(status[:3]))))
+        return seen["code"], body
+
+    assert get("/")[0] == get("/api/status")[0] == 200 and embedder.calls == 0
+    assert get("/api/ready") == (200, b'{"ready": true}') and embedder.calls == 1
+    get("/api/ready")
+    assert embedder.calls == 1  # loaded once
+
+
+def test_the_model_loads_at_start_unless_told_otherwise(monkeypatch):
+    monkeypatch.setattr(web_main, "check_index", lambda connect: 1)
+    embedder = SlowEmbedder()
+    web_main.prepare(None, lambda model_id: embedder, None, live=False)
+    assert embedder.calls == 1
+
+
+def test_the_image_uses_the_onnx_model(monkeypatch):
+    from insurance_bot.index.__main__ import make_embedder
+    from insurance_bot.index.embeddings import (
+        DEFAULT_MODEL_ID, OnnxE5Embedder, SentenceTransformerEmbedder)
+
+    monkeypatch.delenv("INSURANCE_BOT_E5_ONNX_DIR", raising=False)
+    assert isinstance(make_embedder(DEFAULT_MODEL_ID), SentenceTransformerEmbedder)
+    monkeypatch.setenv("INSURANCE_BOT_E5_ONNX_DIR", "/opt/e5")
+    assert isinstance(make_embedder(DEFAULT_MODEL_ID), OnnxE5Embedder)
+    assert isinstance(make_embedder("other/model"), SentenceTransformerEmbedder)
 
 
 def test_the_web_budget_can_live_in_the_database(monkeypatch):

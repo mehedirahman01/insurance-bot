@@ -1,8 +1,9 @@
-# Only pyproject.toml, README.md, src/ and deploy/constraints.txt go into the image.
+# Only pyproject.toml, README.md, src/ and the two deploy/ files below go into the image.
 *
 !pyproject.toml
 !README.md
 !src/
 !deploy/constraints.txt
+!deploy/fetch_model.py
 **/__pycache__
 **/.DS_Store

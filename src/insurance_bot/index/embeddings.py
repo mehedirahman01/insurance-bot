@@ -12,11 +12,14 @@ The model is only downloaded and loaded when ``SentenceTransformerEmbedder``
 is first used, so importing this module needs no model and no network.
 """
 
+import os
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Protocol
 
 DEFAULT_MODEL_ID = "intfloat/multilingual-e5-small"
 DEFAULT_DIMENSIONS = 384
+MAX_TOKENS = 512  # E5 reads no more than this
 
 
 class Embedder(Protocol):
@@ -136,3 +139,57 @@ class SentenceTransformerEmbedder:
             convert_to_numpy=True,
         )[0]
         return vector.tolist()
+
+
+class OnnxE5Embedder:
+    """The same E5 model on ONNX Runtime, without PyTorch, for the hosted chat.
+
+    It uses the model's official ONNX file. The vectors equal those of
+    ``SentenceTransformerEmbedder`` up to rounding, so both can search one index, but it
+    starts much faster where files are slow to read, as on Cloud Run.
+
+    Args:
+        folder: Folder with ``model.onnx`` and ``tokenizer.json`` of the default model.
+    """
+
+    model_id = DEFAULT_MODEL_ID
+    dimensions = DEFAULT_DIMENSIONS
+
+    def __init__(self, folder: Path):
+        self._folder = folder
+        self._model = None
+
+    def _load(self):
+        if self._model is None:
+            os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # read when it is imported
+            try:
+                import onnxruntime
+                from tokenizers import Tokenizer
+            except ImportError:
+                raise RuntimeError("onnxruntime is not installed. Run: "
+                                   'python -m pip install -e ".[onnx]"') from None
+            tokenizer = Tokenizer.from_file(str(self._folder / "tokenizer.json"))
+            tokenizer.enable_truncation(MAX_TOKENS)
+            tokenizer.no_padding()
+            session = onnxruntime.InferenceSession(str(self._folder / "model.onnx"),
+                                                   providers=["CPUExecutionProvider"])
+            self._model = tokenizer, session
+        return self._model
+
+    def _embed(self, text: str) -> list[float]:
+        import numpy as np
+
+        tokenizer, session = self._load()
+        ids = np.array([tokenizer.encode(text).ids], dtype=np.int64)
+        states = session.run(None, {"input_ids": ids, "attention_mask": np.ones_like(ids),
+                                    "token_type_ids": np.zeros_like(ids)})[0][0]
+        vector = states.mean(axis=0)  # E5 averages the tokens, then normalizes
+        return (vector / np.linalg.norm(vector)).tolist()
+
+    def embed_passages(self, texts: Sequence[str]) -> list[list[float]]:
+        """Embeds already formatted passage texts, one at a time."""
+        return [self._embed(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        """Embeds one query, adding the ``"query: "`` prefix."""
+        return self._embed(format_query(text))

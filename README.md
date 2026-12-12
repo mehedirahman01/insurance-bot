@@ -17,7 +17,7 @@ The demo is the TK chat page, hosted on Google Cloud Run with the index in Neon 
 - **Languages:** English and German, detected from each message.
 - **Answers:** Claude Haiku, with citations to official TK pages, up to 25 answers a day.
 - **After the daily limit:** free search of TK's pages until midnight (Europe/Berlin).
-- **Start-up:** the first visit after a quiet period takes about 30 seconds.
+- **Start-up:** after a quiet period the page opens in about 4 seconds, and the first answer can take about 35 seconds longer.
 
 Setup and costs are described in [docs/cloud-run.md](docs/cloud-run.md).
 

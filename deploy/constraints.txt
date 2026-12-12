@@ -2,6 +2,7 @@
 anthropic==2.19.0
 lxml==6.2.1
 numpy==2.5.5
+onnxruntime==1.32.0
 psycopg==3.3.10
 psycopg-binary==3.3.10
 pydantic==2.14.4

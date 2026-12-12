@@ -13,13 +13,13 @@ reviewer's browser --HTTPS + login--> Caddy (ports 80, 443) --> app (Waitress, p
 |---|---|
 | `compose.prod.yaml` | Three containers: Caddy, the app and PostgreSQL. Only Caddy has open ports. The database is on an internal network without a published port. |
 | `deploy/Caddyfile` | HTTPS with a free Let's Encrypt certificate, and one login for all reviewers (`basic_auth`). No access log. |
-| `Dockerfile` | Python 3.13, CPU-only PyTorch and the E5 model, so the server never downloads the model again. Runs as a normal user on a read-only file system. |
+| `Dockerfile` | Python 3.13, ONNX Runtime and the E5 model, so the server never downloads the model again. Runs as a normal user on a read-only file system. |
 | `deploy/configure.sh` | Writes `.env.production`: site address, API key, a random database password and a random reviewer password. |
 | `deploy/dump.sh`, `deploy/restore.sh` | Copy the index from the Mac to the server and check the counts (5,893 passages, 1,366 pages). |
 
 ## Server size and cost
 
-One small CPU server is enough. The app needs about 1.5 GB of memory (PyTorch and the search model),
+One small CPU server is enough. The app needs about 1 GB of memory (mostly the search model),
 PostgreSQL a few hundred MB, and the files about 5 GB.
 
 | Item | Choice | Monthly cost |

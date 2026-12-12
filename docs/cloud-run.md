@@ -14,22 +14,25 @@ reviewer's browser --HTTPS--> Cloud Run (Google's certificate, scales to zero)
 | Part | Choice |
 |---|---|
 | Region | Cloud Run `europe-west1` (Belgium, Tier 1 prices); Neon `AWS Europe Central 1` (Frankfurt) |
-| Container | 1 vCPU, 2 GiB, request-based billing, 0 to 1 instances, 4 requests at a time, startup CPU boost |
-| Image | the same `Dockerfile` as the server setup: CPU-only PyTorch and the E5 model built in, so a cold start downloads nothing |
+| Container | 1 vCPU, 2 GiB, request-based billing, 0 to 1 instances, 8 requests at a time, startup CPU boost |
+| Image | the same `Dockerfile` as the server setup: ONNX Runtime and the E5 model built in, so a cold start downloads nothing |
 | Login | none: the demo is public (`INSURANCE_BOT_LOGIN=none`). `LOGIN=app ./deploy/cloudrun/deploy.sh` brings back one shared reviewer login, checked by the app |
 | Secrets | Secret Manager: `database-url`, `reviewer-password` (used only with a login), later `anthropic-api-key`; only the app's service account can read them |
 | Budget | 50 Claude calls a day in the Neon database (`usage_days`, `usage_calls`), so new containers keep the count |
 
-Measured on the Mac with the container limited to 1 CPU and 2 GiB: ready 10 seconds after start, first
-search answered after 11 seconds, about 860 MiB of memory in use. Cloud Run adds the time to fetch
-the image (about 730 MB compressed) and Neon may need a second to wake up.
+**Cold starts.** After about 15 minutes without visitors Cloud Run stops the container. The next visitor
+starts it again. The page opens first; then its `/api/ready` request loads the search model and the Claude
+library while the visitor reads the welcome, and a question sent in that time waits with a note.
+The first version loaded everything, PyTorch included, before it showed the page: 50 to 80 seconds
+of blank screen. Measured on 2026-12-12 after 22 idle minutes:
+the page took 3.8 seconds and the search was ready 35 seconds later.
 
 ## Expected cost at low traffic
 
 | Item | Free allowance | Likely cost |
 |---|---|---|
 | Cloud Run, request-based | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests a month per billing account | €0. A cold start plus a few searches use about 30 vCPU-seconds |
-| Artifact Registry | 0.5 GB a month | about $0.10 a month: two images of about 0.75 GB are kept |
+| Artifact Registry | 0.5 GB a month | under $0.10 a month: two images of about 0.43 GB are kept |
 | Cloud Build | 2,500 build-minutes a month on the default machine | €0; one build takes about 6 minutes |
 | Secret Manager | 6 secret versions, 10,000 reads a month | €0 |
 | Network | Neon includes 5 GB of transfer a month | cents at most |

@@ -28,7 +28,7 @@ fi
 
 gc run deploy "$SERVICE" --image "$tag" --region "$REGION" --service-account "$RUNNER_EMAIL" \
   --allow-unauthenticated \
-  --cpu 1 --memory 2Gi --cpu-boost --concurrency 4 --timeout 120 \
+  --cpu 1 --memory 2Gi --cpu-boost --concurrency 8 --timeout 120 \
   --min-instances 0 --max-instances 1 \
   --set-env-vars "INSURANCE_BOT_PUBLIC_HOST=$host,INSURANCE_BOT_LIVE=$LIVE_ANSWERS,INSURANCE_BOT_LOGIN=$LOGIN,REVIEWER_USER=$REVIEWER_USER,INSURANCE_BOT_WEB_USAGE_PATH=postgres,INSURANCE_BOT_WEB_DAILY_CALLS=$DAILY_CALLS,INSURANCE_BOT_DEMO_MODEL=claude-haiku-5-5" \
   --set-secrets "$secrets"   # replaces all secrets, so a public deploy drops the password

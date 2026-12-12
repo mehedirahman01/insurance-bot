@@ -123,12 +123,14 @@ class Backend:
             when live answers are off.
         calls_left: How many Claude calls today's limit still allows.
         insurer_id: The insurer.
+        warm_up: Loads the search model if it isn't loaded yet; returns when it is.
     """
 
     search: Callable[[str, str], list[dict]]
     answer: Callable[[str, Sequence[Turn], str], ChatResult] | None = None
     calls_left: Callable[[], int] = lambda: 0
     insurer_id: str = "tk"
+    warm_up: Callable[[], None] = lambda: None
 
 
 def status(backend: Backend) -> dict:

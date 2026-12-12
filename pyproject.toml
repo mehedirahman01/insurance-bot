@@ -32,6 +32,12 @@ test = [
 embeddings = [
     "sentence-transformers>=3",
 ]
+# The same model without PyTorch, for the Docker image (starts faster on Cloud Run).
+onnx = [
+    "numpy>=2",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
+]
 # Claude, used by the ask command and the benchmark's en_rewrite_de_vector method.
 llm = [
     "anthropic>=2",

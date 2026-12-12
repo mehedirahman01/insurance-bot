@@ -8,6 +8,7 @@
 !deploy/
 deploy/*
 !deploy/constraints.txt
+!deploy/fetch_model.py
 !deploy/cloudrun/
 deploy/cloudrun/*
 !deploy/cloudrun/cloudbuild.yaml

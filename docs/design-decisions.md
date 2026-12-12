@@ -87,3 +87,7 @@ Short notes on choices that are not obvious from the code.
   The E5 model is inside the image, so a cold start downloads nothing. Without Caddy the app checks
   the reviewer login itself, and it refuses to start without one. The daily budget moves from a file
   to PostgreSQL, because containers on Cloud Run come and go.
+- **ONNX Runtime instead of PyTorch in the image.** Cloud Run reads image files slowly, and PyTorch with
+  its libraries is thousands of them. The image runs the E5 model's official ONNX file, pinned by checksum.
+  On 68 test texts its vectors equal PyTorch's to six decimals, so the index stays valid, and 10 of 10 test
+  searches returned the same pages. The terminal commands still use sentence-transformers.

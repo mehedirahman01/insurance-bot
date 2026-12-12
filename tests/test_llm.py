@@ -121,3 +121,26 @@ def test_the_real_client_never_retries(monkeypatch):
     monkeypatch.delenv("INSURANCE_BOT_DAILY_CALLS", raising=False)
     llm.make_client("web")
     assert created["max_retries"] == 0
+
+
+def test_a_lazy_client_is_created_once_and_never_costs_a_call_by_failing(monkeypatch, tmp_path):
+    from insurance_bot import llm
+
+    created = []
+
+    def create():
+        created.append(1)
+        if len(created) == 1:
+            raise RuntimeError("no credentials")
+        return SimpleNamespace(messages="messages")
+
+    monkeypatch.setattr(llm, "_anthropic_client", create)
+    client = llm.make_client("web", path=tmp_path / "u.sqlite", lazy=True)
+    before = client.calls_left()
+    assert created == []
+    with pytest.raises(RuntimeError, match="no credentials"):
+        client.create(model="m", max_tokens=1)
+    assert client.calls_left() == before
+    client.warm_up()
+    client.warm_up()
+    assert len(created) == 2

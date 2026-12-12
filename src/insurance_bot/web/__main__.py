@@ -145,13 +145,14 @@ def check_index(connect) -> int:
     return count
 
 
-def make_web_client(environ=os.environ) -> llm.LimitedClient:
+def make_web_client(environ=os.environ, *, lazy: bool = False) -> llm.LimitedClient:
     """Creates the chat's Claude client, with its own daily budget and usage log.
 
     Args:
         environ: Environment with the optional ``INSURANCE_BOT_WEB_*`` settings. With
             ``INSURANCE_BOT_WEB_USAGE_PATH=postgres`` the budget lives in the ``DATABASE_URL``
             database, so containers that are replaced keep it.
+        lazy: Load the Claude SDK on first use instead of now.
 
     Returns:
         A client with limits, a usage log and no automatic retries.
@@ -164,7 +165,7 @@ def make_web_client(environ=os.environ) -> llm.LimitedClient:
         if setting == WEB_USAGE_IN_DATABASE else None
     try:
         return llm.make_client("web", path=Path(setting or WEB_USAGE_PATH), variable=WEB_CALLS_VARIABLE,
-                               default_calls=WEB_DEFAULT_CALLS, log=log)
+                               default_calls=WEB_DEFAULT_CALLS, log=log, lazy=lazy)
     except RuntimeError as error:
         raise AskError(AskError.API, str(error)) from error
     except Exception as error:
@@ -190,8 +191,17 @@ def make_backend(connect, embedder: Embedder, client=None, model: str = DEMO_MOD
                                   by_meaning=make_searcher(conn, embedder, "vector"),
                                   hybrid=make_searcher(conn, embedder, "hybrid"))
 
+    warm = threading.Event()
+
+    def warm_up() -> None:
+        if not warm.is_set():
+            load_model(embedder)
+            if isinstance(client, llm.LimitedClient):
+                client.warm_up()
+            warm.set()
+
     if client is None:
-        return Backend(search)
+        return Backend(search, warm_up=warm_up)
 
     plan = make_query_rewriter(llm.for_purpose(client, "rewrite"), DEFAULT_REWRITE_MODEL,
                                instructions=CHAT_QUERY_INSTRUCTIONS, output=ChatQueries,
@@ -207,10 +217,11 @@ def make_backend(connect, embedder: Embedder, client=None, model: str = DEMO_MOD
                 make_answerer=lambda instructions: make_claude_answerer(
                     client, model, instructions=instructions, max_tokens=MAX_ANSWER_TOKENS))
 
-    return Backend(search, answer, client.calls_left)
+    return Backend(search, answer, client.calls_left, warm_up=warm_up)
 
 
-def prepare(connect, embedder_factory, client_factory, live: bool) -> tuple[Backend, int, str]:
+def prepare(connect, embedder_factory, client_factory, live: bool,
+            preload: bool = True) -> tuple[Backend, int, str]:
     """Checks the index, loads the search model and, if live, creates the Claude client.
 
     Args:
@@ -218,6 +229,8 @@ def prepare(connect, embedder_factory, client_factory, live: bool) -> tuple[Back
         embedder_factory: Builds the embedder from a model ID.
         client_factory: Builds the Claude client; only called if ``live``.
         live: Whether Claude may answer.
+        preload: Load the search model now. If not, the page's ``/api/ready`` request or
+            the first search loads it.
 
     Returns:
         The backend, the number of passages and the answer model.
@@ -226,9 +239,10 @@ def prepare(connect, embedder_factory, client_factory, live: bool) -> tuple[Back
         AskError: If the database, the model or the client can't be used.
     """
     passages = check_index(connect)
-    print("Loading the search model. This takes a few seconds.", flush=True)
     embedder = _LockedEmbedder(embedder_factory(DEFAULT_MODEL_ID))
-    load_model(embedder)
+    if preload:
+        print("Loading the search model. This takes a few seconds.", flush=True)
+        load_model(embedder)
     model = os.environ.get(MODEL_VARIABLE, "").strip() or DEMO_MODEL
     client = client_factory() if live else None
     return make_backend(connect, embedder, client, model), passages, model
